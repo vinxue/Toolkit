@@ -130,7 +130,6 @@ namespace CalendarApp
         private void MoreButton_Click(object sender, RoutedEventArgs e)
         {
             MoreMenu.PlacementTarget = MoreButton;
-            MoreMenu.Placement = PlacementMode.Bottom;
             MoreMenu.IsOpen = true;
         }
 

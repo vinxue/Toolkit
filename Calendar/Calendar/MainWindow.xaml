@@ -211,12 +211,11 @@
                         Width="36" Height="32"
                         VerticalAlignment="Center"
                         ToolTip="More"
-                        ContextMenuService.Placement="Bottom"
                         Click="MoreButton_Click"
                         AutomationProperties.Name="More">
                     <TextBlock Text="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     <Button.ContextMenu>
-                        <ContextMenu x:Name="MoreMenu" FontSize="14" Placement="Bottom" Opened="MoreMenu_Opened">
+                        <ContextMenu x:Name="MoreMenu" FontSize="14" Opened="MoreMenu_Opened">
                             <MenuItem x:Name="PinMenuItem" IsCheckable="True" Click="PinMenuItem_Click" AutomationProperties.Name="Always on top">
                                 <MenuItem.Header>
                                     <!-- The theme bottom-aligns InputGestureText; one TextBlock keeps the shortcut on the label's baseline. -->
