@@ -49,6 +49,7 @@ namespace Nexus
             _sites.CollectionChanged += Sites_CollectionChanged;
             DataFolderText.Text = SiteStore.DataFolder;
             ThemeModeBox.SelectedIndex = (int)_getThemePreference();
+            ConfirmOnCloseBox.IsChecked = ConfigStore.Config.ConfirmOnClose;
             InitializeAboutInfo();
 
             if (openAddSiteForm)
@@ -127,8 +128,8 @@ namespace Nexus
             ShowPage(ProfilesPage);
         }
 
-        private void AppearanceNavButton_Click(object sender, RoutedEventArgs e) =>
-            ShowPage(AppearancePage);
+        private void PersonalizationNavButton_Click(object sender, RoutedEventArgs e) =>
+            ShowPage(PersonalizationPage);
 
         private void AboutNavButton_Click(object sender, RoutedEventArgs e) =>
             ShowPage(AboutPage);
@@ -137,11 +138,11 @@ namespace Nexus
         {
             SitesPage.Visibility = ReferenceEquals(visiblePage, SitesPage) ? Visibility.Visible : Visibility.Collapsed;
             ProfilesPage.Visibility = ReferenceEquals(visiblePage, ProfilesPage) ? Visibility.Visible : Visibility.Collapsed;
-            AppearancePage.Visibility = ReferenceEquals(visiblePage, AppearancePage) ? Visibility.Visible : Visibility.Collapsed;
+            PersonalizationPage.Visibility = ReferenceEquals(visiblePage, PersonalizationPage) ? Visibility.Visible : Visibility.Collapsed;
             AboutPage.Visibility = ReferenceEquals(visiblePage, AboutPage) ? Visibility.Visible : Visibility.Collapsed;
             SitesNavButton.Tag = ReferenceEquals(visiblePage, SitesPage) ? "Selected" : null;
             ProfilesNavButton.Tag = ReferenceEquals(visiblePage, ProfilesPage) ? "Selected" : null;
-            AppearanceNavButton.Tag = ReferenceEquals(visiblePage, AppearancePage) ? "Selected" : null;
+            PersonalizationNavButton.Tag = ReferenceEquals(visiblePage, PersonalizationPage) ? "Selected" : null;
             AboutNavButton.Tag = ReferenceEquals(visiblePage, AboutPage) ? "Selected" : null;
         }
 
@@ -153,6 +154,12 @@ namespace Nexus
             }
 
             _setThemePreference((AppTheme)ThemeModeBox.SelectedIndex);
+        }
+
+        private void ConfirmOnCloseBox_Click(object sender, RoutedEventArgs e)
+        {
+            ConfigStore.Config.ConfirmOnClose = ConfirmOnCloseBox.IsChecked == true;
+            ConfigStore.Save();
         }
 
         private void RefreshProfilesPage()

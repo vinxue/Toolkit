@@ -32,6 +32,9 @@
                 <TextBlock x:Name="MessageText"
                            FontSize="14"
                            TextWrapping="Wrap" />
+                <CheckBox x:Name="OptionCheckBox"
+                          Margin="0,16,0,0"
+                          Visibility="Collapsed" />
             </StackPanel>
         </Border>
     </DockPanel>

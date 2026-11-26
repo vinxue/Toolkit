@@ -1350,8 +1350,38 @@ namespace Nexus
             return null;
         }
 
+        // Not raised on Windows logoff/shutdown, so this never blocks the session from ending.
         protected override void OnClosing(CancelEventArgs e)
         {
+            if (ConfigStore.Config.ConfirmOnClose)
+            {
+                // A minimized owner hides its owned dialog, leaving an invisible modal prompt.
+                if (WindowState == WindowState.Minimized)
+                {
+                    WindowState = WindowState.Normal;
+                }
+
+                Activate();
+
+                if (!ContentDialogWindow.Confirm(
+                        this,
+                        "Close Nexus?",
+                        "Are you sure you want to close the window?",
+                        "Close",
+                        "Don't ask me again",
+                        out bool dontAskAgain))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                if (dontAskAgain)
+                {
+                    ConfigStore.Config.ConfirmOnClose = false;
+                    ConfigStore.Save();
+                }
+            }
+
             _isShuttingDown = true;
             base.OnClosing(e);
         }

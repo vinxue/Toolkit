@@ -31,6 +31,16 @@ namespace Nexus
         public static bool Confirm(Window? owner, string title, string message, string primaryText, string closeText = "Cancel") =>
             new ContentDialogWindow(owner, title, message, primaryText, closeText).ShowDialog() == true;
 
+        public static bool Confirm(Window? owner, string title, string message, string primaryText, string checkBoxText, out bool isChecked, string closeText = "Cancel")
+        {
+            var dialog = new ContentDialogWindow(owner, title, message, primaryText, closeText);
+            dialog.OptionCheckBox.Content = checkBoxText;
+            dialog.OptionCheckBox.Visibility = Visibility.Visible;
+            bool confirmed = dialog.ShowDialog() == true;
+            isChecked = dialog.OptionCheckBox.IsChecked == true;
+            return confirmed;
+        }
+
         public static void ShowMessage(Window? owner, string title, string message, string closeText = "OK") =>
             new ContentDialogWindow(owner, title, message, null, closeText).ShowDialog();
 

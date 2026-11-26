@@ -13,6 +13,8 @@ namespace Nexus.Services
     {
         public AppTheme Theme { get; set; } = AppTheme.System;
 
+        public bool ConfirmOnClose { get; set; }
+
         public List<SiteConfig> Sites { get; set; } = new();
     }
 
