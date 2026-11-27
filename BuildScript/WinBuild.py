@@ -9,6 +9,7 @@ solution_paths = [
     ("BitViewer", "x64"),
     ("Calendar", "dotnet"),
     ("ClockApp", "Any CPU"),
+    ("Dictionary", "dotnet"),
     ("FileForge", "x64"),
     ("HexViewer", "Any CPU"),
     ("IDCard", "Win32"),

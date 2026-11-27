@@ -11,22 +11,27 @@ Welcome to the Toolkit project! This project contains a collection of Windows ap
 > [!TIP]
 > **Download**: Pre-compiled executables are available [here](https://github.com/vinxue/ToolkitBin/archive/refs/heads/main.zip).
 
-| Application     | Description                                                           |
-|-----------------|-----------------------------------------------------------------------|
-| `BitViewer`     | An application for viewing bit data of a hex data.                    |
-| `ClockApp`      | A simple clock application.                                           |
-| `FileForge`     | A binary file operation tool.                                         |
-| `HexViewer`     | The WPF version of BitViewer.                                         |
-| `ImgConverter`  | An image conversion tool supporting multiple image formats.           |
-| `KbSim`         | A keyboard simulator application.                                     |
-| `PCIe`          | An application to calculate PCIe address.                             |
-| `PdfKit`        | A lightweight PDF toolkit.                                            |
-| `SecKit`        | An application for AES encryption/decryption and hash calculating.    |
-| `StickyNotes`   | A sticky notes application.                                           |
-| `StopWatch`     | A simple stopwatch application.                                       |
-| `Timer`         | A timer application.                                                  |
-| `TimeTracker`   | A time tracking application.                                          |
-| `WorldClock`    | A world clock app displaying multiple timezones with DST awareness.   |
+| Application     | Description                                                               |
+|-----------------|---------------------------------------------------------------------------|
+| `BitViewer`     | An application for viewing bit data of a hex data.                        |
+| `Calendar`      | A calendar app with world clock.                                          |
+| `ClockApp`      | A simple clock application.                                               |
+| `Dictionary`    | An offline English-to-Chinese dictionary app.                             |
+| `FileForge`     | A binary file operation tool.                                             |
+| `HexViewer`     | The WPF version of BitViewer.                                             |
+| `ImgConverter`  | An image conversion tool supporting multiple image formats.               |
+| `KbSim`         | A keyboard simulator application.                                         |
+| `Memo`          | An audio recording application supporting microphone and system audio.    |
+| `Nexus`         | A multi-site web workspace application.                                   |
+| `PCIe`          | An application to calculate PCIe address.                                 |
+| `PdfForge`      | A PDF processing toolkit.                                                 |
+| `PdfKit`        | A lightweight PDF toolkit.                                                |
+| `SecKit`        | An application for AES encryption/decryption, Base64, and hash computing. |
+| `StickyNotes`   | A sticky notes application.                                               |
+| `StopWatch`     | A simple stopwatch application.                                           |
+| `Timer`         | A timer application.                                                      |
+| `TimeTracker`   | A time tracking application.                                              |
+| `WorldClock`    | A world clock app displaying multiple timezones with DST awareness.       |
 
 ### Tools
 

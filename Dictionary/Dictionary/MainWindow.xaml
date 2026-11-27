@@ -1,0 +1,779 @@
+<Window x:Class="DictionaryApp.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dictionary"
+        Width="540" Height="470"
+        MinWidth="430" MinHeight="360"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        Deactivated="Window_Deactivated"
+        PreviewMouseDown="Window_PreviewMouseDown"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Window.Resources>
+        <ContextMenu x:Key="TrayContextMenu" FontSize="12">
+            <MenuItem Header="Open Dictionary" Click="TrayOpen_Click" />
+            <MenuItem Header="Exit" Click="Exit_Click" />
+        </ContextMenu>
+
+        <!-- Clean frameless TextBox template for embedding inside our Fluent search pill -->
+        <ControlTemplate x:Key="BareSearchBoxTemplate" TargetType="TextBox">
+            <ScrollViewer x:Name="PART_ContentHost"
+                          Margin="0"
+                          Padding="0"
+                          Focusable="False"
+                          VerticalAlignment="Center"
+                          HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollBarVisibility="Hidden" />
+        </ControlTemplate>
+
+        <!-- Dropdown item with left 3px accent selection pill (matching Nexus Fluent style) -->
+        <Style x:Key="SuggestionItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="SuggestionItem_PreviewMouseLeftButtonUp" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Grid Background="Transparent">
+                            <Border x:Name="Bd"
+                                    Background="Transparent"
+                                    CornerRadius="6"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="SelectionPill"
+                                    Width="3"
+                                    Height="16"
+                                    CornerRadius="1.5"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    Margin="2,0,0,0"
+                                    Visibility="Collapsed"
+                                    Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                <Setter TargetName="SelectionPill" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsSelected" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact 2-column phrase tile button -->
+        <Style x:Key="PhraseTileButton" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Background="Transparent" MouseLeftButtonDown="Content_MouseLeftButtonDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Main Content Area -->
+        <Grid Grid.Row="0" Margin="22,12,22,4">
+
+            <!-- State 1: Missing stardict.db Guide -->
+            <Border x:Name="MissingDbPanel"
+                    Style="{StaticResource Card}"
+                    VerticalAlignment="Center"
+                    Padding="24"
+                    Visibility="Collapsed">
+                <StackPanel HorizontalAlignment="Center" MaxWidth="430">
+                    <TextBlock Style="{StaticResource FluentIcon}"
+                               Text="&#xE82D;"
+                               FontSize="34"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                               Margin="0,0,0,12" />
+                    <TextBlock Text="Dictionary Database Not Found"
+                               FontSize="17"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,6" />
+                    <TextBlock x:Name="MissingDbDescText"
+                               Text="Place stardict.db inside the portable data folder below, or select an existing dictionary file anywhere on disk:"
+                               FontSize="13"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Margin="0,0,0,12" />
+                    <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="6"
+                            Padding="10,6"
+                            Margin="0,0,0,16">
+                        <TextBlock x:Name="ExpectedDbPathText"
+                                   FontFamily="Consolas"
+                                   FontSize="11.5"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Button x:Name="SelectDbButton"
+                                Style="{DynamicResource AccentButtonStyle}"
+                                Content="Select stardict.db..."
+                                Padding="14,7"
+                                Margin="0,0,8,0"
+                                Click="SelectDatabase_Click" />
+                        <Button x:Name="OpenDataFolderButton"
+                                Style="{StaticResource OutlineButton}"
+                                Content="Open Data Folder"
+                                Margin="0,0,8,0"
+                                Click="OpenDataFolder_Click" />
+                        <Button x:Name="ResetDbDefaultButton"
+                                Style="{StaticResource OutlineButton}"
+                                Content="Use Default"
+                                ToolTip="Reset to portable data\stardict.db"
+                                Margin="0,0,8,0"
+                                Visibility="Collapsed"
+                                Click="ResetDatabase_Click" />
+                        <Button Style="{StaticResource OutlineButton}"
+                                Content="Reload"
+                                Click="ReloadDatabase_Click" />
+                    </StackPanel>
+
+                    <TextBlock HorizontalAlignment="Center"
+                               FontSize="12.5"
+                               Margin="0,14,0,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <Run Text="Don't have stardict.db? " />
+                        <Hyperlink NavigateUri="https://github.com/skywind3000/ECDICT/releases"
+                                   RequestNavigate="DatabaseDownloadLink_RequestNavigate"
+                                   ToolTip="https://github.com/skywind3000/ECDICT/releases"
+                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}">
+                            <Run Text="Download ECDICT from GitHub" />
+                        </Hyperlink>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <!-- State 2 & 3: Search Workspace (Centered Hero when idle -> Top-aligned when typing) -->
+            <Grid x:Name="SearchWorkspace">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="TopSpacerRow" Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="BodyRow" Height="2.0*" />
+                </Grid.RowDefinitions>
+
+                <!-- Centered Home Brand Header: Aurora Lavender Typographic Wordmark -->
+                <Grid x:Name="HeroHeader"
+                      Grid.Row="1"
+                      HorizontalAlignment="Center"
+                      Margin="0,0,0,18">
+                    <TextBlock x:Name="HeroWordmark"
+                               Text="Dictionary"
+                               FontFamily="Segoe UI Variable Display, Segoe UI"
+                               FontSize="30"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center">
+                        <TextBlock.Foreground>
+                            <LinearGradientBrush StartPoint="0,0.15" EndPoint="1,0.85">
+                                <GradientStop Color="#0EA5E9" Offset="0.0" />
+                                <GradientStop Color="#6366F1" Offset="0.52" />
+                                <GradientStop Color="#A855F7" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </TextBlock.Foreground>
+                    </TextBlock>
+                </Grid>
+
+                <!-- Symmetrical Fluent Search Input (single instance preserves focus & IME across modes) -->
+                <Border x:Name="SearchContainer"
+                        Grid.Row="2"
+                        Height="44"
+                        MaxWidth="430"
+                        HorizontalAlignment="Stretch"
+                        CornerRadius="10"
+                        SnapsToDevicePixels="True"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        Padding="14,0,8,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock x:Name="SearchGlyph"
+                                   Grid.Column="0"
+                                   Style="{StaticResource FluentIcon}"
+                                   Text="&#xE721;"
+                                   FontSize="14.5"
+                                   Margin="0,0,10,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="SearchPlaceholder"
+                                       Text="Search English word or phrase..."
+                                       FontSize="15"
+                                       Margin="2,0,0,0"
+                                       Padding="0"
+                                       VerticalAlignment="Center"
+                                       IsHitTestVisible="False"
+                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                            <TextBox x:Name="SearchBox"
+                                     Template="{StaticResource BareSearchBoxTemplate}"
+                                     FontSize="15"
+                                     Margin="0"
+                                     Padding="0"
+                                     BorderThickness="0"
+                                     Background="Transparent"
+                                     VerticalAlignment="Center"
+                                     VerticalContentAlignment="Center"
+                                     Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                     CaretBrush="{DynamicResource TextFillColorPrimaryBrush}"
+                                     TextChanged="SearchBox_TextChanged"
+                                     GotKeyboardFocus="SearchBox_GotKeyboardFocus"
+                                     LostKeyboardFocus="SearchBox_LostKeyboardFocus" />
+                        </Grid>
+
+                        <Button x:Name="ClearSearchButton"
+                                Grid.Column="2"
+                                Style="{StaticResource SubtleButton}"
+                                Width="28" Height="28"
+                                Padding="0"
+                                Visibility="Collapsed"
+                                ToolTip="Clear (Esc)"
+                                Click="ClearSearchButton_Click">
+                            <TextBlock Style="{StaticResource FluentIcon}" Text="&#xE711;" FontSize="11" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Daily / Featured Word Whisper Strip (shown only when idle in Home mode) -->
+                <Border x:Name="DailyWordCard"
+                        Grid.Row="3"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Stretch"
+                        MaxWidth="430"
+                        Margin="0,12,0,0"
+                        Padding="8,5,6,5"
+                        CornerRadius="8"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button x:Name="DailyWordButton"
+                                Grid.Column="0"
+                                Style="{StaticResource SubtleButton}"
+                                HorizontalContentAlignment="Left"
+                                Padding="6,4"
+                                Cursor="Hand"
+                                ToolTip="Look up this word"
+                                Click="DailyWordButton_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Grid.Column="0"
+                                        CornerRadius="4"
+                                        Padding="6,1"
+                                        Margin="0,0,8,0"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource PosNounBgBrush}">
+                                    <TextBlock x:Name="DailyBadgeText"
+                                               Text="Daily"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                </Border>
+
+                                <TextBlock x:Name="DailyWordText"
+                                           Grid.Column="1"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,7,0"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+                                <TextBlock x:Name="DailyPhoneticText"
+                                           Grid.Column="2"
+                                           FontFamily="Segoe UI Variable Text, Segoe UI, Arial"
+                                           FontSize="11.5"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,8,0"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+
+                                <TextBlock x:Name="DailySummaryText"
+                                           Grid.Column="3"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+
+                        <Button Grid.Column="1"
+                                Style="{StaticResource SubtleButton}"
+                                Width="28" Height="28"
+                                Padding="0"
+                                Margin="2,0,0,0"
+                                VerticalAlignment="Center"
+                                ToolTip="Shuffle word"
+                                AutomationProperties.Name="Shuffle featured word"
+                                Click="ShuffleDailyWord_Click">
+                            <TextBlock Style="{StaticResource FluentIcon}"
+                                       Text="&#xE72C;"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Floating Dropdown Overlay: exact same left & right edges as SearchContainer and EntryCard -->
+                <Border x:Name="SuggestionDropdown"
+                        Grid.Row="3"
+                        Panel.ZIndex="100"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Stretch"
+                        Margin="0,-8,0,0"
+                        Padding="6"
+                        CornerRadius="8"
+                        SnapsToDevicePixels="True"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource ContentDialogBackground}"
+                        BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}"
+                        BorderThickness="1">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.26" />
+                    </Border.Effect>
+                    <ListBox x:Name="SuggestionList"
+                             MaxHeight="228"
+                             Focusable="False"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ItemContainerStyle="{StaticResource SuggestionItemStyle}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectionChanged="SuggestionList_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="4,0,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               FontWeight="SemiBold"
+                                               FontSize="13.5"
+                                               Margin="0,0,8,0">
+                                        <Run Text="{Binding MatchedPrefix, Mode=OneWay}" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" /><Run Text="{Binding DisplayRemainder, Mode=OneWay}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Phonetic, StringFormat=/{0}/}"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI, Arial"
+                                               FontSize="11.5"
+                                               Margin="0,0,10,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                               Visibility="{Binding HasPhonetic, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding Summary}"
+                                               FontSize="12"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
+
+                <!-- Dedicated Rich Definition View -->
+                <ScrollViewer x:Name="ResultPanel"
+                              Grid.Row="3"
+                              VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <StackPanel x:Name="ResultContentHost">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="ResultShiftTransform" Y="0" />
+                        </StackPanel.RenderTransform>
+
+                        <!-- Main Entry Card -->
+                        <Border x:Name="EntryCard"
+                                Style="{StaticResource Card}"
+                                Margin="0,0,0,10"
+                                Visibility="Collapsed">
+                            <StackPanel>
+                                <!-- Headword + Interactive Phonetic Audio Pill + Copy Action -->
+                                <DockPanel Margin="0,0,0,12">
+                                    <Button x:Name="CopyButton"
+                                            DockPanel.Dock="Right"
+                                            Style="{StaticResource SubtleButton}"
+                                            VerticalAlignment="Top"
+                                            Padding="9,5"
+                                            ToolTip="Copy translation (Ctrl + Shift + C)"
+                                            Click="CopyButton_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="CopyIconText"
+                                                       Style="{StaticResource FluentIcon}"
+                                                       Text="&#xE8C8;"
+                                                       FontSize="12.5"
+                                                       Margin="0,0,5,0"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock x:Name="CopyLabelText"
+                                                       Text="Copy"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="EntryWordText"
+                                                   FontSize="27"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,12,2" />
+
+                                        <Button x:Name="SpeakPillButton"
+                                                Style="{StaticResource PhoneticPillButton}"
+                                                VerticalAlignment="Center"
+                                                Margin="0,2,0,2"
+                                                ToolTip="Pronounce (Ctrl + P)"
+                                                Click="SpeakButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="SpeakIconText"
+                                                           Style="{StaticResource FluentIcon}"
+                                                           Text="&#xE767;"
+                                                           FontSize="12.5"
+                                                           Margin="0,0,6,0"
+                                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock x:Name="EntryPhoneticText"
+                                                           FontFamily="Segoe UI Variable Text, Segoe UI, Arial"
+                                                           FontSize="13"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </DockPanel>
+
+                                <!-- Chinese Translations with Semantic Color-Coded POS Badges -->
+                                <ItemsControl x:Name="TranslationsItemsControl">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0"
+                                                        Style="{StaticResource PosBadgeStyle}"
+                                                        Margin="0,2,10,0"
+                                                        VerticalAlignment="Top"
+                                                        Visibility="{Binding HasPos, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Style="{StaticResource PosTextStyle}"
+                                                               Text="{Binding Pos}" />
+                                                </Border>
+                                                <TextBox Grid.Column="1"
+                                                         Style="{StaticResource SelectableText}"
+                                                         Text="{Binding Meaning, Mode=OneWay}"
+                                                         FontSize="14.5" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- Word Inflections / Lemma -->
+                                <StackPanel x:Name="InflectionsPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <Border Height="1"
+                                            Background="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            Margin="0,0,0,10" />
+                                    <TextBlock Text="Word Forms"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               Margin="0,0,0,6" />
+                                    <ItemsControl x:Name="InflectionsItemsControl">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource ChipButton}"
+                                                        Tag="{Binding Word}"
+                                                        Click="WordChip_Click">
+                                                    <TextBlock>
+                                                        <Run Text="{Binding Label, Mode=OneWay}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /><Run Text=": " Foreground="{DynamicResource TextFillColorSecondaryBrush}" /><Run Text="{Binding Word, Mode=OneWay}" FontWeight="SemiBold" />
+                                                    </TextBlock>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <!-- Common Phrases (2-column grid mined from stardict.db) -->
+                                <StackPanel x:Name="CommonPhrasesPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <Border Height="1"
+                                            Background="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            Margin="0,0,0,10" />
+                                    <TextBlock Text="Common Phrases"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               Margin="0,0,0,6" />
+                                    <ItemsControl x:Name="CommonPhrasesItemsControl" Margin="0,0,-6,0">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <UniformGrid Columns="2" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource PhraseTileButton}"
+                                                        Tag="{Binding Word}"
+                                                        ToolTip="{Binding Summary}"
+                                                        Click="WordChip_Click">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0"
+                                                                   Text="{Binding Word}"
+                                                                   FontSize="12.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Margin="0,0,8,0"
+                                                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding Summary}"
+                                                                   FontSize="12"
+                                                                   VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <!-- Numbered English Definitions with Accent Guide Bar -->
+                                <StackPanel x:Name="DefinitionsPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <Border Height="1"
+                                            Background="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            Margin="0,0,0,8" />
+                                    <Expander x:Name="DefinitionsExpander"
+                                              Header="English Definitions"
+                                              FontSize="12.5"
+                                              IsExpanded="False">
+                                        <Border BorderBrush="{StaticResource PosNounBgBrush}"
+                                                BorderThickness="2.5,0,0,0"
+                                                Padding="10,2,0,0"
+                                                Margin="2,8,0,0">
+                                            <ItemsControl x:Name="DefinitionsItemsControl">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="0,0,0,6">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="20" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0"
+                                                                       Text="{Binding IndexLabel}"
+                                                                       FontSize="12"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                                            <TextBlock Grid.Column="1"
+                                                                       Text="{Binding Pos}"
+                                                                       FontSize="12"
+                                                                       FontStyle="Italic"
+                                                                       Margin="0,0,6,0"
+                                                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                                       Visibility="{Binding HasPos, Converter={StaticResource BoolToVis}}" />
+                                                            <TextBox Grid.Column="2"
+                                                                     Style="{StaticResource SelectableText}"
+                                                                     Text="{Binding Text, Mode=OneWay}"
+                                                                     FontSize="12.5"
+                                                                     Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Border>
+                                    </Expander>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Compound Identifier Breakdown Card -->
+                        <Border x:Name="CompoundCard"
+                                Style="{StaticResource Card}"
+                                Margin="0,0,0,10"
+                                Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Text="Identifier Breakdown"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Margin="0,0,0,8" />
+                                <ItemsControl x:Name="CompoundItemsControl">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource SubtleButton}"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    Padding="8,6"
+                                                    Margin="0,0,0,2"
+                                                    Tag="{Binding Word}"
+                                                    Click="WordChip_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Text="{Binding Word}"
+                                                               FontWeight="SemiBold"
+                                                               FontSize="13.5"
+                                                               MinWidth="88"
+                                                               Margin="0,0,12,0"
+                                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding Summary}"
+                                                               FontSize="13"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Empty / No Match State -->
+                        <Border x:Name="NoResultCard"
+                                Style="{StaticResource Card}"
+                                Padding="24"
+                                Visibility="Collapsed">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="No matching entries found"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,0,0,4" />
+                                <TextBlock Text="Check spelling or try searching the root form of the word."
+                                           FontSize="12.5"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- Row 1: Clean Bottom Strip — Empty at rest on left (transient StatusBanner only), quiet Settings Gear on right -->
+        <Grid Grid.Row="1" Margin="22,2,14,10" MinHeight="32">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="StatusBanner"
+                    Grid.Column="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    CornerRadius="6"
+                    Padding="10,5"
+                    Margin="0,0,10,0"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <DockPanel>
+                    <TextBlock Style="{StaticResource FluentIcon}"
+                               Text="&#xE946;"
+                               FontSize="12.5"
+                               Margin="0,0,7,0"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="StatusText"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                </DockPanel>
+            </Border>
+
+            <Button x:Name="SettingsButton"
+                    Grid.Column="1"
+                    Style="{StaticResource SubtleButton}"
+                    Width="32" Height="32"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    ToolTip="Settings (Ctrl + ,)"
+                    AutomationProperties.Name="Settings"
+                    Click="SettingsButton_Click">
+                <TextBlock Style="{StaticResource FluentIcon}"
+                           Text="&#xE713;"
+                           FontSize="14.5"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </Button>
+        </Grid>
+    </Grid>
+</Window>
