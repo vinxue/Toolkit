@@ -3,6 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Quick Translation"
         Width="360"
+        MinWidth="360"
+        MaxWidth="360"
         SizeToContent="Height"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
@@ -12,7 +14,7 @@
         Deactivated="Window_Deactivated"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <!-- GlassFrameThickness -1 preserves Win11 Mica backdrop, rounded corners, and DWM shadow without a titlebar. -->
+    <!-- GlassFrameThickness -1 preserves the Win11 system backdrop, rounded corners, and DWM shadow without a titlebar. -->
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0"
                       ResizeBorderThickness="0"
@@ -21,10 +23,10 @@
                       UseAeroCaptionButtons="False" />
     </WindowChrome.WindowChrome>
 
-    <Border Padding="14,12,14,14" Background="Transparent">
+    <Border x:Name="BackdropTint" Padding="14,12,14,14" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
         <StackPanel>
-            <!-- Draggable Compact Header Row -->
-            <DockPanel Margin="0,0,0,8" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+            <!-- Compact Header Row; everything above HeaderDivider drags the window -->
+            <DockPanel Margin="0,0,0,8">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
                     <Button x:Name="SpeakButton"
                             Style="{StaticResource SubtleButton}"
@@ -77,7 +79,8 @@
                 </WrapPanel>
             </DockPanel>
 
-            <Border Height="1"
+            <Border x:Name="HeaderDivider"
+                    Height="1"
                     Background="{DynamicResource CardStrokeColorDefaultBrush}"
                     Margin="0,0,0,10" />
 

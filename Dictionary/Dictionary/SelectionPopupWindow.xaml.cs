@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using DictionaryApp.Core;
@@ -14,11 +15,18 @@ namespace DictionaryApp
         private const int GwlStyle = -16;
         private const int WsSysMenu = 0x00080000;
         private const int WmStyleChanging = 0x007C;
+        private const int WmDisplayChange = 0x007E;
+        private const int WmDpiChanged = 0x02E0;
         private const uint SwpNoSize = 0x0001;
         private const uint SwpNoMove = 0x0002;
         private const uint SwpNoZOrder = 0x0004;
         private const uint SwpNoActivate = 0x0010;
         private const uint SwpFrameChanged = 0x0020;
+        private const int DwmwaSystemBackdropType = 38;
+        private const int DwmsbtTransientWindow = 3;
+
+        // DWM's light acrylic tint is fixed and turns murky over dark content; this white veil brightens it.
+        private static readonly Brush LightBackdropTint = CreateFrozenBrush(0x80, 0xFF, 0xFF, 0xFF);
 
         private readonly StarDictService _dictService;
         private readonly Action<string> _openInMainCallback;
@@ -26,6 +34,7 @@ namespace DictionaryApp
 
         private DictEntry? _currentEntry;
         private string _currentQuery = string.Empty;
+        private bool _displayChangedWhileHidden;
 
         public SelectionPopupWindow(StarDictService dictService, Action<string> openInMainCallback)
         {
@@ -39,6 +48,13 @@ namespace DictionaryApp
                 _copyResetTimer.Stop();
                 CopyIconText.Text = "\uE8C8";
             };
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            brush.Freeze();
+            return brush;
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -58,9 +74,25 @@ namespace DictionaryApp
                 SetWindowLong(hwnd, GwlStyle, style & ~WsSysMenu);
                 SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
             }
+
+            ApplyBackdrop(hwnd);
         }
 
-        private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        private void ApplyBackdrop(IntPtr hwnd)
+        {
+            bool acrylicApplied = false;
+            if (hwnd != IntPtr.Zero && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            {
+                // Reapplied before showing because Fluent theme changes reset the system backdrop to Mica.
+                int backdrop = DwmsbtTransientWindow;
+                acrylicApplied = DwmSetWindowAttribute(hwnd, DwmwaSystemBackdropType, ref backdrop, sizeof(int)) == 0;
+            }
+
+            bool isDark = TryFindResource("TextFillColorPrimaryBrush") is SolidColorBrush primary && primary.Color.R > 128;
+            BackdropTint.Background = acrylicApplied && !isDark ? LightBackdropTint : Brushes.Transparent;
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (msg == WmStyleChanging && (int)wParam.ToInt64() == GwlStyle)
             {
@@ -71,13 +103,41 @@ namespace DictionaryApp
                     Marshal.StructureToPtr(styles, lParam, fDeleteOld: false);
                 }
             }
+            else if ((msg == WmDisplayChange || msg == WmDpiChanged) && !IsVisible)
+            {
+                _displayChangedWhileHidden = true;
+            }
 
             return IntPtr.Zero;
+        }
+
+        // A hidden window can keep a stale DPI/size across RDP or scaling switches; callers should recreate it.
+        public bool IsLayoutStale()
+        {
+            if (_displayChangedWhileHidden)
+            {
+                return true;
+            }
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            uint hwndDpi = GetDpiForWindow(hwnd);
+            return hwndDpi > 0 && hwndDpi != (uint)Math.Round(VisualTreeHelper.GetDpi(this).PixelsPerInchX);
         }
 
         public void ShowAtCursor(LookupResult result)
         {
             Populate(result);
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                ApplyBackdrop(hwnd);
+            }
 
             bool hasCursor = GetCursorPos(out Point32 cursorPx);
             IntPtr monitor = hasCursor ? MonitorFromPoint(cursorPx, 2 /* MONITOR_DEFAULTTONEAREST */) : IntPtr.Zero;
@@ -99,9 +159,9 @@ namespace DictionaryApp
                 }
 
                 Show();
+                hwnd = new WindowInteropHelper(this).Handle;
             }
 
-            IntPtr hwnd = new WindowInteropHelper(this).Handle;
             if (hasCursor && hwnd != IntPtr.Zero)
             {
                 // Ensure the window is on the target monitor first so PerMonitorV2 updates DPI before layout measurement.
@@ -229,7 +289,7 @@ namespace DictionaryApp
 
         private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.ButtonState == MouseButtonState.Pressed)
+            if (e.ButtonState == MouseButtonState.Pressed && e.GetPosition(HeaderDivider).Y < 0)
             {
                 DragMove();
             }
@@ -372,5 +432,8 @@ namespace DictionaryApp
 
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
     }
 }

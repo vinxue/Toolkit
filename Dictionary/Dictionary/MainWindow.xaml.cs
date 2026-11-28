@@ -81,11 +81,9 @@ namespace DictionaryApp
             };
 
             ReloadDatabase();
-            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
             Loaded += (_, _) =>
             {
-                ApplyWordmarkThemeBrush();
                 SearchBox.Focus();
                 SearchBox.SelectAll();
             };
@@ -156,7 +154,6 @@ namespace DictionaryApp
 
         protected override void OnClosed(EventArgs e)
         {
-            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _searchDebounceTimer.Stop();
             _statusTimer.Stop();
             _copyResetTimer.Stop();
@@ -248,6 +245,12 @@ namespace DictionaryApp
             }
 
             LookupResult result = await Task.Run(() => _dictService.Query(cleaned, maxSuggestions: 5, includePhrases: false));
+
+            if (_selectionPopup is not null && _selectionPopup.IsLayoutStale())
+            {
+                _selectionPopup.Close();
+                _selectionPopup = null;
+            }
 
             _selectionPopup ??= new SelectionPopupWindow(_dictService, word =>
             {
@@ -411,15 +414,14 @@ namespace DictionaryApp
                 return;
             }
 
-            bool animateTransition = _lastLayoutHasInput is not null && SystemParameters.ClientAreaAnimation;
             _lastLayoutHasInput = hasInput;
 
             if (!hasInput)
             {
                 _lastAnimatedWord = null;
-                TopSpacerRow.Height = new GridLength(1, GridUnitType.Star);
-                BodyRow.Height = new GridLength(2.0, GridUnitType.Star);
-                HeroHeader.Visibility = Visibility.Visible;
+                TopSpacerRow.Height = new GridLength(0.88, GridUnitType.Star);
+                BodyRow.Height = new GridLength(1.72, GridUnitType.Star);
+                HomeLogo.Visibility = Visibility.Visible;
                 DailyWordCard.Visibility = _featuredWord is not null ? Visibility.Visible : Visibility.Collapsed;
 
                 SearchContainer.MaxWidth = 430;
@@ -429,29 +431,20 @@ namespace DictionaryApp
                 SearchContainer.Margin = new Thickness(0);
 
                 ResultPanel.Visibility = Visibility.Collapsed;
-
-                if (animateTransition)
-                {
-                    HeroHeader.BeginAnimation(
-                        OpacityProperty,
-                        new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160))
-                        {
-                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                        });
-                }
             }
             else
             {
                 TopSpacerRow.Height = new GridLength(0);
                 BodyRow.Height = new GridLength(1, GridUnitType.Star);
-                HeroHeader.Visibility = Visibility.Collapsed;
+                HomeLogo.Visibility = Visibility.Collapsed;
                 DailyWordCard.Visibility = Visibility.Collapsed;
 
                 SearchContainer.MaxWidth = double.PositiveInfinity;
                 SearchContainer.Height = 40;
                 SearchContainer.CornerRadius = new CornerRadius(8);
                 SearchContainer.Padding = new Thickness(12, 0, 6, 0);
-                SearchContainer.Margin = new Thickness(0, 0, 0, 12);
+                // Right inset leaves room for the settings gear.
+                SearchContainer.Margin = new Thickness(0, 0, 38, 12);
 
                 ResultPanel.Visibility = Visibility.Visible;
             }
@@ -1091,35 +1084,6 @@ namespace DictionaryApp
             _exiting = true;
             Close();
             Application.Current.Shutdown();
-        }
-
-        private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) =>
-            Dispatcher.BeginInvoke(ApplyWordmarkThemeBrush);
-
-        private void ApplyWordmarkThemeBrush()
-        {
-            bool isDark = TryFindResource("TextFillColorPrimaryBrush") is SolidColorBrush primary && primary.Color.R > 128;
-            var brush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0.15),
-                EndPoint = new Point(1, 0.85),
-            };
-
-            if (isDark)
-            {
-                brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x38, 0xBD, 0xF8), 0.0));
-                brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x63, 0x66, 0xF1), 0.52));
-                brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xC0, 0x84, 0xFC), 1.0));
-            }
-            else
-            {
-                brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x02, 0x84, 0xC7), 0.0));
-                brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x4F, 0x46, 0xE5), 0.52));
-                brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x93, 0x33, 0xEA), 1.0));
-            }
-
-            brush.Freeze();
-            HeroWordmark.Foreground = brush;
         }
     }
 }

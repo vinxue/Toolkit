@@ -171,7 +171,7 @@ namespace DictionaryApp
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
             if (key is Key.Escape or Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
             {
-                DoneButton.Focus();
+                Keyboard.ClearFocus();
                 e.Handled = true;
                 return true;
             }
@@ -321,6 +321,13 @@ namespace DictionaryApp
             _exitApplication();
         }
 
-        private void Done_Click(object sender, RoutedEventArgs e) => Close();
+        private void Window_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                Close();
+            }
+        }
     }
 }
