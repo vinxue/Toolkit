@@ -22,6 +22,7 @@ solution_paths = [
     ("PCIe", "Win32"),
     ("PdfForge", "dotnet"),
     ("PdfKit", "Any CPU"),
+    ("PdfReader", "dotnet"),
     ("SecKit", "dotnet"),
     ("StickyNotes", "Any CPU"),
     ("StopWatch", "Win32"),

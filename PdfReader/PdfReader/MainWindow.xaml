@@ -1,0 +1,514 @@
+<Window x:Class="PdfReader.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PdfReader"
+        xmlns:controls="clr-namespace:PdfReader.Controls"
+        Title="PDF Reader"
+        Width="1200" Height="820" MinWidth="720" MinHeight="420"
+        AllowDrop="True" UseLayoutRounding="True"
+        DragEnter="OnDragOver" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop"
+        PreviewKeyDown="OnPreviewKeyDown"
+        Closing="OnClosing">
+        <!-- Tabs live in the caption like Acrobat/Edge. GlassFrameThickness -1 keeps Mica, the DWM
+            shadow and rounded corners. WindowFrame bounds the maximized client area;
+            UpdateChromeLayout zeroes the caption in full screen. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40"
+                      ResizeBorderThickness="4"
+                      GlassFrameThickness="-1"
+                      CornerRadius="0"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="PdfFileBrush" Color="#EB1000" />
+        <SolidColorBrush x:Key="PdfBadgeFill" Color="#18D13438" />
+        <SolidColorBrush x:Key="PdfBadgeAccent" Color="#D13438" />
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <Style x:Key="WelcomeFileButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="MinHeight" Value="58" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="WelcomeDropButton" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource LayerFillColorDefaultBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="DropBg" Background="{TemplateBinding Background}" CornerRadius="10">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="DropBg" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="DropBg" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Title bar: menu button, tabs, open button, drag area, caption buttons -->
+        <Grid x:Name="TitleBar" Height="40" SizeChanged="OnTitleBarSizeChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="MenuButton" Style="{StaticResource IconButton}" Content="&#xE700;"
+                    Margin="6,0,4,0" VerticalAlignment="Center" ToolTip="Menu"
+                    WindowChrome.IsHitTestVisibleInChrome="True" Click="OnMenuClick">
+                <Button.ContextMenu>
+                    <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14">
+                        <MenuItem Header="Open…" InputGestureText="Ctrl+O" Click="OnOpenClick" />
+                        <MenuItem x:Name="RecentMenuItem" Header="Recent files" />
+                        <MenuItem x:Name="ReloadMenuItem" Header="Reload" InputGestureText="F5" Click="OnReloadClick" />
+                        <Separator />
+                        <MenuItem x:Name="PrintMenuItem" Header="Print…" InputGestureText="Ctrl+P" Click="OnPrintClick" />
+                        <MenuItem x:Name="CloseTabMenuItem" Header="Close tab" InputGestureText="Ctrl+W" Click="OnCloseActiveTabClick" />
+                        <MenuItem x:Name="ShowInFolderMenuItem" Header="Show in folder" Click="OnShowInFolderClick" />
+                        <MenuItem x:Name="PropertiesMenuItem" Header="Document properties…" InputGestureText="Ctrl+D" Click="OnPropertiesClick" />
+                        <Separator />
+                        <MenuItem Header="Theme">
+                            <MenuItem x:Name="ThemeSystemMenuItem" Header="Use system setting" Tag="System" IsCheckable="True" Click="OnThemeClick" />
+                            <MenuItem x:Name="ThemeLightMenuItem" Header="Light" Tag="Light" IsCheckable="True" Click="OnThemeClick" />
+                            <MenuItem x:Name="ThemeDarkMenuItem" Header="Dark" Tag="Dark" IsCheckable="True" Click="OnThemeClick" />
+                        </MenuItem>
+                        <Separator />
+                        <MenuItem Header="About PDF Reader" Click="OnAboutClick" />
+                        <MenuItem Header="Exit" InputGestureText="Alt+F4" Click="OnExitClick" />
+                    </ContextMenu>
+                </Button.ContextMenu>
+            </Button>
+            <ListBox x:Name="TabList" Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="0"
+                     VerticalAlignment="Bottom" Margin="0,0,0,2"
+                     WindowChrome.IsHitTestVisibleInChrome="True"
+                     ItemContainerStyle="{StaticResource DocumentTabItem}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                     SelectionChanged="OnTabSelectionChanged"
+                     PreviewMouseLeftButtonDown="OnTabListMouseDown"
+                     PreviewMouseMove="OnTabListMouseMove"
+                     PreviewMouseUp="OnTabListMouseUp">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <controls:TabStripPanel />
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ToolTip="{Binding FilePath}" Background="Transparent">
+                            <Grid.ContextMenu>
+                                <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14">
+                                    <MenuItem Header="Close tab" InputGestureText="Ctrl+W" Click="OnTabMenuClose" />
+                                    <MenuItem Header="Close other tabs" Click="OnTabMenuCloseOthers" />
+                                    <MenuItem Header="Close tabs to the right" Click="OnTabMenuCloseRight" />
+                                    <Separator />
+                                    <MenuItem Header="Reload" InputGestureText="F5" Click="OnTabMenuReload" />
+                                    <MenuItem Header="Show in folder" Click="OnTabMenuShowInFolder" />
+                                    <MenuItem Header="Copy file path" Click="OnTabMenuCopyPath" />
+                                </ContextMenu>
+                            </Grid.ContextMenu>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE8A5;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource PdfFileBrush}" />
+                            <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                       Margin="8,0,4,0" VerticalAlignment="Center" />
+                            <Button Grid.Column="2" Style="{StaticResource SmallIconButton}" Content="&#xE711;"
+                                    ToolTip="Close tab (Ctrl+W)" Click="OnCloseTabClick" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button x:Name="TabListButton" Style="{StaticResource IconButton}" Content="&#xE70D;" FontSize="12"
+                        ToolTip="All tabs" Click="OnTabListButtonClick" Visibility="Collapsed">
+                    <Button.ContextMenu>
+                        <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14" MaxHeight="600" />
+                    </Button.ContextMenu>
+                </Button>
+                <Button x:Name="OpenTabButton" Style="{StaticResource IconButton}" Content="&#xE710;" FontSize="14"
+                        ToolTip="Open file (Ctrl+O)" Click="OnOpenClick" />
+            </StackPanel>
+            <controls:CaptionButtons Grid.Column="4" />
+        </Grid>
+
+        <!-- Toolbar: like Edge's PDF viewer, navigation and zoom sit in the centre. -->
+        <Grid x:Name="Toolbar" Grid.Row="1" Margin="6,4,6,6" SizeChanged="OnToolbarSizeChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ToolbarLeftColumn" Width="*" />
+                <ColumnDefinition x:Name="ToolbarCenterColumn" Width="Auto" />
+                <ColumnDefinition x:Name="ToolbarRightColumn" Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="LeftTools" Orientation="Horizontal" HorizontalAlignment="Left">
+                <Button x:Name="SidebarToggle" Style="{StaticResource IconButton}" Content="&#xE8A0;"
+                        ToolTip="Show sidebar (F4)" Click="OnSidebarToggleClick" IsEnabled="False" />
+            </StackPanel>
+
+            <StackPanel x:Name="DocumentTools" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" IsEnabled="False">
+                    <Button x:Name="PrevPageButton" Style="{StaticResource IconButton}" Content="&#xE70E;"
+                            ToolTip="Previous page (Left arrow)" Click="OnPrevPageClick" />
+                    <Button x:Name="NextPageButton" Style="{StaticResource IconButton}" Content="&#xE70D;"
+                            ToolTip="Next page (Right arrow)" Click="OnNextPageClick" />
+                    <TextBox x:Name="PageBox" Style="{DynamicResource DefaultTextBoxBaseStyle}" Width="56" Margin="4,0,0,0" TextAlignment="Center" VerticalAlignment="Center"
+                             ToolTip="Go to page (Ctrl+G)"
+                             PreviewKeyDown="OnPageBoxKeyDown" LostKeyboardFocus="OnPageBoxLostFocus"
+                             GotKeyboardFocus="OnPageBoxGotFocus" />
+                    <TextBlock x:Name="PageCountText" Margin="8,0,4,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <Border Style="{StaticResource ToolbarSeparator}" />
+                    <Button Style="{StaticResource IconButton}" Content="&#xE71F;" ToolTip="Zoom out (Ctrl+Minus)" Click="OnZoomOutClick" />
+                    <ComboBox x:Name="ZoomBox" Width="118" IsEditable="True" VerticalAlignment="Center" Margin="2,0"
+                              ToolTip="Zoom"
+                              SelectionChanged="OnZoomSelectionChanged"
+                              PreviewKeyDown="OnZoomBoxKeyDown" LostKeyboardFocus="OnZoomBoxLostFocus">
+                        <ComboBoxItem Content="Actual size" />
+                        <ComboBoxItem Content="Fit width" />
+                        <ComboBoxItem Content="Fit page" />
+                        <ComboBoxItem Content="50%" />
+                        <ComboBoxItem Content="75%" />
+                        <ComboBoxItem Content="100%" />
+                        <ComboBoxItem Content="125%" />
+                        <ComboBoxItem Content="150%" />
+                        <ComboBoxItem Content="200%" />
+                        <ComboBoxItem Content="300%" />
+                        <ComboBoxItem Content="400%" />
+                    </ComboBox>
+                    <Button Style="{StaticResource IconButton}" Content="&#xE8A3;" ToolTip="Zoom in (Ctrl+Plus)" Click="OnZoomInClick" />
+                    <!-- Like Edge: one button that shows the mode it switches to. -->
+                    <Button x:Name="FitButton" Style="{StaticResource IconButton}" Content="&#xE9A6;"
+                            ToolTip="Fit to page (Ctrl+0)" Click="OnFitClick" />
+                    <!-- Narrow windows collapse this group into OverflowButton (UpdateToolbarLayout). -->
+                    <StackPanel x:Name="SecondaryTools" Orientation="Horizontal">
+                    <Border Style="{StaticResource ToolbarSeparator}" />
+                    <Button Style="{StaticResource IconButton}" Content="&#xE7AD;" ToolTip="Rotate clockwise (Ctrl+])" Click="OnRotateRightClick" />
+                    <ToggleButton x:Name="HandToolButton" Style="{StaticResource IconToggleButton}" ToolTip="Hand tool (Ctrl+H)"
+                                  Click="OnHandToolButtonClick">
+                        <Path Data="{x:Static controls:HandCursors.IconGeometry}" Width="17" Height="17" Stretch="Uniform"
+                              StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                    </ToggleButton>
+                    <Border Style="{StaticResource ToolbarSeparator}" />
+                    <Button x:Name="ViewMenuButton" Style="{StaticResource IconButton}" ToolTip="Page layout" Click="OnViewMenuClick">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE7C3;" />
+                            <TextBlock Text="&#xE70D;" FontSize="9" Margin="6,2,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button.ContextMenu>
+                            <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14">
+                                <MenuItem x:Name="SinglePageMenuItem" Header="Single page" IsCheckable="True" Click="OnSinglePageClick" />
+                                <MenuItem x:Name="TwoPageMenuItem" Header="Two pages" IsCheckable="True" Click="OnTwoPageClick" />
+                                <MenuItem x:Name="CoverPageMenuItem" Header="Show cover page in two-page view" IsCheckable="True" Click="OnCoverPageClick" />
+                                <Separator />
+                                <MenuItem x:Name="ContinuousMenuItem" Header="Continuous scrolling" IsCheckable="True" Click="OnContinuousClick" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    </StackPanel>
+                    <Button x:Name="OverflowButton" Style="{StaticResource IconButton}" Content="&#xE712;" ToolTip="More tools"
+                            Visibility="Collapsed" Click="OnOverflowClick">
+                        <Button.ContextMenu>
+                            <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14" />
+                        </Button.ContextMenu>
+                    </Button>
+            </StackPanel>
+
+            <StackPanel x:Name="RightTools" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="SearchButton" Style="{StaticResource IconButton}" Content="&#xE721;"
+                        ToolTip="Find (Ctrl+F)" Click="OnSearchClick" IsEnabled="False" />
+                <Button x:Name="PrintButton" Style="{StaticResource IconButton}" Content="&#xE749;"
+                        ToolTip="Print (Ctrl+P)" Click="OnPrintClick" IsEnabled="False" />
+                <Button x:Name="FullScreenButton" Style="{StaticResource IconButton}" Content="&#xE740;"
+                        ToolTip="Full screen (F11)" Click="OnFullScreenClick" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Content -->
+        <Grid Grid.Row="2">
+            <Grid x:Name="PaneHost" />
+
+            <ScrollViewer x:Name="WelcomePanel" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Focusable="False">
+                <StackPanel MaxWidth="780" Margin="36,36,36,44" VerticalAlignment="Top">
+                    <!-- Brand header -->
+                    <Grid x:Name="WelcomeHeader" Margin="2,0,2,24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="48" Height="48" CornerRadius="12" Margin="0,0,16,0"
+                                Background="{DynamicResource LayerFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Image x:Name="WelcomeIcon" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
+                            <TextBlock Text="PDF Reader" FontSize="24" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="WelcomeSubtitle" Text="Fast, lightweight PDF viewer"
+                                       FontSize="13" Margin="0,2,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <Button x:Name="WelcomeOpenButton" Grid.Column="2" Style="{StaticResource AccentButtonStyle}"
+                                VerticalAlignment="Center" Padding="18,8" MinHeight="36" Click="OnOpenClick"
+                                ToolTip="Open file (Ctrl+O)" AutomationProperties.Name="Open file">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8E5;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" />
+                                <TextBlock Text="Open file" Margin="8,0,0,0" FontWeight="Medium" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Interactive drop / quick-open banner (compact when recent files exist) -->
+                    <Grid x:Name="CompactDropZone" Margin="0,0,0,28">
+                        <Button x:Name="DropCue" Style="{StaticResource WelcomeDropButton}" Click="OnOpenClick"
+                                ToolTip="Click to browse or drop PDF files here">
+                            <Grid Margin="18,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="36" Height="36" CornerRadius="8" Margin="0,0,14,0"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                    <TextBlock Text="&#xE898;" FontFamily="{StaticResource IconFont}" FontSize="16"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DropBannerTitle" Text="Drop PDF files anywhere to open"
+                                               FontSize="13.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="DropBannerHint" Text="Or click here to browse from your computer"
+                                               FontSize="12" Margin="0,2,0,0"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <Border Grid.Column="2" VerticalAlignment="Center" Padding="8,3" CornerRadius="4"
+                                        BorderThickness="1"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                    <TextBlock Text="Ctrl+O" FontSize="11.5"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </Grid>
+                        </Button>
+                        <Rectangle x:Name="DropCueStroke" RadiusX="10" RadiusY="10" IsHitTestVisible="False"
+                                   Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                   StrokeThickness="1.25" StrokeDashArray="5 4" />
+                    </Grid>
+
+                    <!-- Recent files card -->
+                    <StackPanel x:Name="RecentSection">
+                        <Grid Margin="4,0,2,10">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Recent" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Border Margin="8,0,0,0" Padding="7,1" CornerRadius="10" VerticalAlignment="Center"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                    <TextBlock x:Name="RecentCountText" FontSize="11.5"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </StackPanel>
+                            <Button x:Name="ClearRecentButton" Style="{StaticResource IconButton}" HorizontalAlignment="Right"
+                                    FontFamily="Segoe UI" FontSize="12" MinWidth="0" Height="28" Padding="10,0"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    Content="Clear all" ToolTip="Clear recent files" Click="OnClearRecentClick" />
+                        </Grid>
+
+                        <Border CornerRadius="10" BorderThickness="1" Padding="6"
+                                Background="{DynamicResource LayerFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                            <ItemsControl x:Name="RecentList" Grid.IsSharedSizeScope="True">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel>
+                                            <Grid x:Name="RecentRow">
+                                                <Grid.ContextMenu>
+                                                    <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14">
+                                                        <MenuItem Header="Open" Tag="{Binding FilePath}" Click="OnRecentClick" />
+                                                        <MenuItem Header="Show in folder" Tag="{Binding FilePath}" Click="OnRecentShowInFolderClick" />
+                                                        <MenuItem Header="Copy file path" Tag="{Binding FilePath}" Click="OnRecentCopyPathClick" />
+                                                        <Separator />
+                                                        <MenuItem Header="Remove from recent" Tag="{Binding FilePath}" Click="OnRemoveRecentClick" />
+                                                    </ContextMenu>
+                                                </Grid.ContextMenu>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <Button Style="{StaticResource WelcomeFileButton}" Tag="{Binding FilePath}"
+                                                        Click="OnRecentClick" ToolTip="{Binding FilePath}"
+                                                        AutomationProperties.Name="{Binding FileName}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" SharedSizeGroup="PageCol" />
+                                                            <ColumnDefinition Width="Auto" SharedSizeGroup="DateCol" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <!-- Crisp vector PDF document badge -->
+                                                        <Border Width="36" Height="36" CornerRadius="8" Margin="0,0,14,0"
+                                                                Background="{StaticResource PdfBadgeFill}" VerticalAlignment="Center">
+                                                            <Grid Width="20" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                <Path Data="M 2,1 L 12.5,1 L 18,6.5 L 18,22 C 18,22.6 17.6,23 17,23 L 2,23 C 1.4,23 1,22.6 1,22 L 1,2 C 1,1.4 1.4,1 2,1 Z"
+                                                                      Stroke="{StaticResource PdfBadgeAccent}" StrokeThickness="1.35"
+                                                                      StrokeLineJoin="Round" Fill="Transparent" />
+                                                                <Path Data="M 12.5,1 L 12.5,6.5 L 18,6.5"
+                                                                      Stroke="{StaticResource PdfBadgeAccent}" StrokeThickness="1.35"
+                                                                      StrokeLineJoin="Round" />
+                                                                <Border Height="9" CornerRadius="2" Margin="0,0,0,3" Padding="2,0"
+                                                                        Background="{StaticResource PdfBadgeAccent}"
+                                                                        HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                                    <TextBlock Text="PDF" FontFamily="Segoe UI" FontSize="6.5" FontWeight="Bold"
+                                                                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </Border>
+
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                            <TextBlock Text="{Binding FileName}" FontSize="14" FontWeight="SemiBold"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Directory}" FontSize="12" Margin="0,2,0,0"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        </StackPanel>
+
+                                                        <!-- Last-read page pill -->
+                                                        <Border Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,14,0"
+                                                                Padding="8,2" CornerRadius="4"
+                                                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                                Visibility="{Binding HasPageBadge, Converter={StaticResource BoolToVisibility}}">
+                                                            <TextBlock Text="{Binding PageBadge}" FontSize="11.5"
+                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        </Border>
+
+                                                        <!-- Relative opened date -->
+                                                        <TextBlock Grid.Column="3" MinWidth="74" TextAlignment="Right" VerticalAlignment="Center"
+                                                                   Text="{Binding OpenedLabel}" ToolTip="{Binding OpenedFull}"
+                                                                   FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                                    </Grid>
+                                                </Button>
+
+                                                <!-- Hover quick actions -->
+                                                <StackPanel x:Name="RecentActions" Grid.Column="1" Orientation="Horizontal"
+                                                            VerticalAlignment="Center" Margin="2,0,6,0" Opacity="0">
+                                                    <Button Style="{StaticResource IconButton}" Content="&#xE838;" FontSize="14"
+                                                            MinWidth="30" Height="30" Padding="0"
+                                                            Tag="{Binding FilePath}" ToolTip="Show in folder"
+                                                            Click="OnRecentShowInFolderClick" />
+                                                    <Button Style="{StaticResource IconButton}" Content="&#xE711;" FontSize="12"
+                                                            MinWidth="30" Height="30" Padding="0"
+                                                            Tag="{Binding FilePath}" ToolTip="Remove from recent"
+                                                            Click="OnRemoveRecentClick" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Border x:Name="RowDivider" Height="1" Margin="62,1,12,1"
+                                                    Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                                        </StackPanel>
+                                        <DataTemplate.Triggers>
+                                            <Trigger SourceName="RecentRow" Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="RecentActions" Property="Opacity" Value="1" />
+                                            </Trigger>
+                                            <Trigger SourceName="RecentRow" Property="IsKeyboardFocusWithin" Value="True">
+                                                <Setter TargetName="RecentActions" Property="Opacity" Value="1" />
+                                            </Trigger>
+                                            <DataTrigger Binding="{Binding IsLast}" Value="True">
+                                                <Setter TargetName="RowDivider" Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Empty state hero drop zone (shown only when there are no recent files) -->
+                    <Grid x:Name="EmptyHint" Visibility="Collapsed">
+                        <Button x:Name="EmptyDropCue" Style="{StaticResource WelcomeDropButton}" Click="OnOpenClick"
+                                MinHeight="240" ToolTip="Click to browse or drop PDF files here">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,36">
+                                <Border Width="56" Height="56" CornerRadius="16" HorizontalAlignment="Center"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                    <TextBlock Text="&#xE8E5;" FontFamily="{StaticResource IconFont}" FontSize="24"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                </Border>
+                                <TextBlock x:Name="EmptyDropTitle" Text="No recent documents" FontSize="17" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Margin="0,16,0,6" />
+                                <TextBlock Text="Drop PDF files anywhere in this window, or click here to browse."
+                                           FontSize="13" HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <Border HorizontalAlignment="Center" Margin="0,16,0,0" Padding="10,4" CornerRadius="4"
+                                        BorderThickness="1"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                    <TextBlock Text="Shortcut: Ctrl+O" FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </StackPanel>
+                        </Button>
+                        <Rectangle x:Name="EmptyDropStroke" RadiusX="10" RadiusY="10" IsHitTestVisible="False"
+                                   Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                   StrokeThickness="1.25" StrokeDashArray="5 4" />
+                    </Grid>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+    </Grid>
+</Window>
