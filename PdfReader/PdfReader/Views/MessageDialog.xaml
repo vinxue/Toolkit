@@ -1,0 +1,43 @@
+<Window x:Class="PdfReader.Views.MessageDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PDF Reader"
+        Width="480" MaxHeight="600" SizeToContent="Height"
+        ResizeMode="NoResize" ShowInTaskbar="False"
+        UseLayoutRounding="True"
+        WindowStartupLocation="CenterOwner">
+    <Grid Background="{DynamicResource LayerFillColorDefaultBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid Margin="24">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusIcon" FontFamily="{StaticResource IconFont}" FontSize="24"
+                           Margin="0,2,12,0" VerticalAlignment="Top"
+                           AutomationProperties.Name="{Binding Text, ElementName=HeadingText}" />
+                <TextBlock x:Name="HeadingText" Grid.Column="1" FontSize="20" FontWeight="SemiBold"
+                           TextWrapping="Wrap" />
+            </Grid>
+            <TextBox x:Name="MessageText" Grid.Row="1" Margin="0,16,0,0" Padding="0"
+                     IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0"
+                     Background="Transparent" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                     AutomationProperties.Name="Message" />
+        </Grid>
+        <Border Grid.Row="1" Padding="24,16" BorderThickness="0,1,0,0"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+            <Button x:Name="CloseButton" Content="OK" Style="{StaticResource AccentButtonStyle}"
+                    MinWidth="96" HorizontalAlignment="Right" IsDefault="True" IsCancel="True" />
+        </Border>
+    </Grid>
+</Window>

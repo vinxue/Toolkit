@@ -22,6 +22,11 @@ namespace PdfReader;
 public partial class MainWindow : Window
 {
     private const int WM_MOUSEHWHEEL = 0x020E;
+    private const int MaxClosedTabs = 20;
+    private sealed record ClosedTab(string Path, int Index, int Page, double NormY, double HorizontalFraction,
+        ZoomMode ZoomMode, double Zoom, int Rotation, bool TwoPage, bool CoverPage, bool Continuous, bool HandTool);
+    private static readonly List<ClosedTab> ClosedTabs = [];
+    private static bool s_reopeningClosedTab;
 
     private readonly ObservableCollection<DocumentPane> _panes = [];
     private readonly HashSet<string> _opening = new(StringComparer.OrdinalIgnoreCase);
@@ -49,6 +54,9 @@ public partial class MainWindow : Window
     public MainWindow(Rect? bounds)
     {
         InitializeComponent();
+        CommandBindings.Add(new CommandBinding((RoutedUICommand)Resources["ReopenClosedTabCommand"],
+            async (_, args) => { args.Handled = true; await ReopenClosedTabAsync(); },
+            (_, args) => { args.CanExecute = !_closing && !s_reopeningClosedTab && ClosedTabs.Count > 0; args.Handled = true; }));
         TabList.ItemsSource = _panes;
         TabListButton.ContextMenu.Closed += (_, _) => TabListButton.ContextMenu.Items.Clear();
         // An .ico used directly as an ImageSource yields its first (smallest) frame.
@@ -160,11 +168,15 @@ public partial class MainWindow : Window
         foreach (var file in files) OpenFile(file);
     }
 
-    public async void OpenFile(string path)
+    public async void OpenFile(string path) => await OpenFileAsync(path);
+
+    private enum OpenFileResult { Opened, Failed, Canceled, Busy }
+
+    private async Task<OpenFileResult> OpenFileAsync(string path, ClosedTab? restore = null)
     {
-        if (_closing) return;
+        if (_closing) return OpenFileResult.Canceled;
         try { path = Path.GetFullPath(path); }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return; }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return OpenFileResult.Failed; }
 
         var existing = AllWindows.Where(w => !w._closing).SelectMany(w => w._panes.Select(p => (Window: w, Pane: p)))
             .FirstOrDefault(x => string.Equals(x.Pane.FilePath, path, StringComparison.OrdinalIgnoreCase));
@@ -172,9 +184,9 @@ public partial class MainWindow : Window
         {
             existing.Window.Activate();
             existing.Window.Activate(existing.Pane);
-            return;
+            return OpenFileResult.Opened;
         }
-        if (!_opening.Add(path)) return;
+        if (!_opening.Add(path)) return OpenFileResult.Busy;
 
         try
         {
@@ -183,7 +195,7 @@ public partial class MainWindow : Window
                 AppSettings.Current.RemoveRecent(path);
                 UpdateRecent();
                 ShowError($"“{Path.GetFileName(path)}” could not be found.");
-                return;
+                return OpenFileResult.Failed;
             }
 
             string? password = null;
@@ -206,36 +218,71 @@ public partial class MainWindow : Window
                     SetLoading(-1);
                 }
 
-                if (_closing) return;
+                if (_closing) return OpenFileResult.Canceled;
                 if (failure is PdfPasswordException passwordError)
                 {
                     password = PasswordDialog.Ask(this, Path.GetFileName(path), passwordError.WasIncorrect);
-                    if (password == null) return;
+                    if (password == null) return OpenFileResult.Canceled;
                 }
                 else
                 {
                     ShowError($"“{Path.GetFileName(path)}” could not be opened.\n\n{failure.Message}");
-                    return;
+                    return OpenFileResult.Failed;
                 }
             }
 
             if (_closing)
             {
                 document.Close();
-                return;
+                return OpenFileResult.Canceled;
             }
 
             var pane = CreatePane(document);
+            if (restore != null)
+            {
+                pane.View.Load(document, restore.Page, restore.ZoomMode, restore.Zoom,
+                    restore.TwoPage, restore.CoverPage, restore.Continuous);
+                if (restore.Rotation != 0) pane.Rotate(restore.Rotation);
+                pane.IsHandTool = restore.HandTool;
+            }
             PaneHost.Children.Add(pane);
-            _panes.Add(pane);
+            _panes.Insert(restore == null ? _panes.Count : Math.Clamp(restore.Index, 0, _panes.Count), pane);
             Activate(pane);
             AppSettings.Current.AddRecent(path);
+            if (restore != null)
+            {
+                pane.UpdateLayout();
+                pane.View.RestoreReadingPosition(restore.Page, restore.NormY, restore.HorizontalFraction);
+                pane.SaveState();
+            }
             UpdateRecent();
             AppSettings.Save();
+            return OpenFileResult.Opened;
         }
         finally
         {
             _opening.Remove(path);
+        }
+    }
+
+    private async Task ReopenClosedTabAsync()
+    {
+        if (_closing || s_reopeningClosedTab || ClosedTabs.Count == 0) return;
+        var entry = ClosedTabs[^1];
+        s_reopeningClosedTab = true;
+        CommandManager.InvalidateRequerySuggested();
+        try
+        {
+            if (await OpenFileAsync(entry.Path, entry) is OpenFileResult.Opened or OpenFileResult.Failed)
+            {
+                int index = ClosedTabs.FindIndex(candidate => ReferenceEquals(candidate, entry));
+                if (index >= 0) ClosedTabs.RemoveAt(index);
+            }
+        }
+        finally
+        {
+            s_reopeningClosedTab = false;
+            CommandManager.InvalidateRequerySuggested();
         }
     }
 
@@ -268,7 +315,7 @@ public partial class MainWindow : Window
             if (_closing || !_panes.Contains(old)) return;
             // The password changed; fall back to the normal open flow, which prompts for it.
             string path = old.FilePath;
-            CloseTab(old);
+            CloseTab(old, remember: false);
             OpenFile(path);
             return;
         }
@@ -297,7 +344,8 @@ public partial class MainWindow : Window
         old.Close();
         PaneHost.Children.Remove(old);
         _panes[index] = pane;
-        if (wasActive || _active == null) Activate(pane);
+        if (wasActive) Activate(pane);
+        else UpdateUi();
     }
 
     private void ShowOpenDialog()
@@ -315,7 +363,7 @@ public partial class MainWindow : Window
     }
 
     private void ShowError(string message) =>
-        MessageBox.Show(this, message, "PDF Reader", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageDialog.Show(this, message, "Unable to complete the action", MessageBoxImage.Warning);
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
@@ -522,6 +570,16 @@ public partial class MainWindow : Window
 
     // ================================================================ tabs
 
+    private void OnHomeClick(object sender, RoutedEventArgs args)
+    {
+        if (_closing) return;
+        _active?.SaveState();
+        if (_fullScreen) ToggleFullScreen();
+        if (TabList.SelectedItem != null) TabList.SelectedItem = null;
+        else SetActive(null);
+        HomeButton.Focus();
+    }
+
     private void Activate(DocumentPane pane)
     {
         if (TabList.SelectedItem != pane) TabList.SelectedItem = pane;
@@ -543,10 +601,21 @@ public partial class MainWindow : Window
         });
     }
 
-    private void CloseTab(DocumentPane pane)
+    private void CloseTab(DocumentPane pane, bool remember = true)
     {
         int index = _panes.IndexOf(pane);
         if (index < 0) return;
+        if (remember && !_closing)
+        {
+            var view = pane.View;
+            var position = view.ReadingPosition;
+            double horizontalRange = Math.Max(0, view.ExtentWidth - view.ViewportWidth);
+            ClosedTabs.Add(new ClosedTab(pane.FilePath, index, position.Page, position.NormY,
+                horizontalRange > 0 ? view.HorizontalOffset / horizontalRange : 0,
+                view.ZoomMode, view.Zoom, view.Rotation, view.IsTwoPage, view.IsCoverPage, view.IsContinuous, view.IsHandTool));
+            if (ClosedTabs.Count > MaxClosedTabs) ClosedTabs.RemoveAt(0);
+            CommandManager.InvalidateRequerySuggested();
+        }
         bool wasActive = pane == _active;
         pane.PropertyChanged -= OnPanePropertyChanged;
         pane.ReloadRequested -= OnPaneReloadRequested;
@@ -581,7 +650,7 @@ public partial class MainWindow : Window
 
     private void OnTitleBarSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        TabList.MaxWidth = Math.Max(0, TitleBar.ActualWidth - 340);
+        TabList.MaxWidth = Math.Max(0, TitleBar.ActualWidth - 340 - HomeButton.Width - HomeButton.Margin.Left - HomeButton.Margin.Right);
         UpdateTabListButton();
     }
 
@@ -618,8 +687,9 @@ public partial class MainWindow : Window
 
     private void CycleTab(int direction)
     {
-        if (_panes.Count < 2 || _active == null) return;
-        int index = (_panes.IndexOf(_active) + direction + _panes.Count) % _panes.Count;
+        if (_panes.Count == 0 || (_panes.Count == 1 && _active != null)) return;
+        int index = _active == null ? (direction < 0 ? _panes.Count - 1 : 0)
+            : (_panes.IndexOf(_active) + direction + _panes.Count) % _panes.Count;
         Activate(_panes[index]);
     }
 
@@ -687,14 +757,15 @@ public partial class MainWindow : Window
     {
         var pane = _active;
         bool hasDoc = pane != null;
+        bool hasTabs = _panes.Count > 0;
         DocumentTools.IsEnabled = hasDoc;
         SidebarToggle.IsEnabled = hasDoc;
         PrintButton.IsEnabled = hasDoc;
         SearchButton.IsEnabled = hasDoc;
         WelcomePanel.Visibility = hasDoc ? Visibility.Collapsed : Visibility.Visible;
         TitleBar.Visibility = _fullScreen ? Visibility.Collapsed : Visibility.Visible;
-        TabList.Visibility = hasDoc ? Visibility.Visible : Visibility.Collapsed;
-        OpenTabButton.Visibility = hasDoc ? Visibility.Visible : Visibility.Collapsed;
+        TabList.Visibility = hasTabs ? Visibility.Visible : Visibility.Collapsed;
+        OpenTabButton.Visibility = hasTabs ? Visibility.Visible : Visibility.Collapsed;
         UpdateTabListButton();
         Toolbar.Visibility = hasDoc && !_fullScreen ? Visibility.Visible : Visibility.Collapsed;
         Title = hasDoc ? $"{pane!.Title} - PDF Reader" : "PDF Reader";
@@ -1142,6 +1213,7 @@ public partial class MainWindow : Window
         bool handled = true;
 
         if (ctrl && key == Key.O) ShowOpenDialog();
+        else if (ctrl && shift && key == Key.T) _ = ReopenClosedTabAsync();
         else if (ctrl && (key == Key.W || key == Key.F4) && pane != null) CloseTab(pane);
         else if (ctrl && key == Key.Tab) CycleTab(shift ? -1 : 1);
         else if (ctrl && key == Key.PageUp) CycleTab(-1);
@@ -1153,7 +1225,7 @@ public partial class MainWindow : Window
         else if (key == Key.F5 || (ctrl && key == Key.R)) ReloadPane(pane);
         else if (ctrl && key == Key.P) pane.Print();
         else if (ctrl && key == Key.D) ShowProperties();
-        else if (ctrl && key == Key.F) pane.ShowSearch();
+        else if (ctrl && key == Key.F) pane.ShowSearch(showResults: shift);
         else if (key == Key.F3) { if (shift) pane.FindPrevious(); else pane.FindNext(); }
         else if (ctrl && key == Key.G) { PageBox.Focus(); }
         else if (ctrl && key is Key.OemPlus or Key.Add) pane.ZoomIn();

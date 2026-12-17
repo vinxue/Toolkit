@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -38,6 +39,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private const int TileSize = 768;
     private const int MaxPendingTileRenders = 3;
     private const int MaxLinksCachePages = 64;
+    private const int MaxSearchResults = 10000;
 
     private static readonly Brush ShadowBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x16, 0, 0, 0)));
     private static readonly Brush ShadowBrush2 = Freeze(new SolidColorBrush(Color.FromArgb(0x0C, 0, 0, 0)));
@@ -161,10 +163,11 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private bool _selQueryBusy;
     private Point? _selQueryPending;
 
-    private readonly List<SearchMatch> _hits = [];
+    private readonly ObservableCollection<SearchMatch> _hits = [];
     private readonly Dictionary<int, List<SearchMatch>> _hitsByPage = [];
     private int _currentHit = -1;
     private CancellationTokenSource? _searchCts;
+    private bool _publishingSearchResults;
 
     private DragMode _drag;
     private Point _downPoint;
@@ -301,6 +304,11 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     public int SearchMatchCount => _hits.Count;
     public int SearchCurrentIndex => _currentHit;
     public bool IsSearching { get; private set; }
+    public IReadOnlyList<SearchMatch> SearchResults => _hits;
+    public SearchMatch? CurrentSearchMatch => (uint)_currentHit < (uint)_hits.Count ? _hits[_currentHit] : null;
+    public bool SearchResultsTruncated { get; private set; }
+    public bool SearchFailed { get; private set; }
+    internal int SearchVersion { get; private set; }
 
     public bool IsTwoPage
     {
@@ -987,6 +995,21 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
                 return (a.Page, Math.Clamp(a.FY, 0, 1));
             return (_currentPage, 0);
         }
+    }
+
+    internal void RestoreReadingPosition(int page, double normY, double horizontalFraction)
+    {
+        GoToPage(page);
+        if (_doc == null || PageCount == 0 || _viewport.Height <= 0) return;
+        page = Math.Clamp(page, 0, PageCount - 1);
+        var rectangle = _pageRects[page];
+        if (rectangle.IsEmpty) return;
+        double horizontalRange = Math.Max(0, _extent.Width - _viewport.Width);
+        double baseline = Math.Min(80, _viewport.Height * 0.15);
+        SetOffset(Math.Clamp(horizontalFraction, 0, 1) * horizontalRange,
+            rectangle.Y + Math.Clamp(normY, 0, 1) * rectangle.Height - baseline, user: false);
+        _pinnedPage = page;
+        UpdateCurrentPage();
     }
 
     /// <summary>Projects an unrotated normalized page point into the displayed vertical fraction (0 = top, 1 = bottom).</summary>
@@ -2179,6 +2202,8 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         _hits.Clear();
         _hitsByPage.Clear();
         _currentHit = -1;
+        SearchResultsTruncated = false;
+        SearchFailed = false;
         InvalidateOverlay();
         if (_doc is { } doc && !string.IsNullOrEmpty(query))
         {
@@ -2192,7 +2217,9 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
 
     private void CancelSearch()
     {
+        SearchVersion++;
         _searchCts?.Cancel();
+        _searchCts?.Dispose();
         _searchCts = null;
         IsSearching = false;
     }
@@ -2206,25 +2233,36 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
             for (int k = 0; k < count; k++)
             {
                 int page = (start + k) % count;
-                var matches = await doc.SearchPageAsync(page, query, matchCase, wholeWord, token);
-                if (token.IsCancellationRequested) return;
+                int remaining = MaxSearchResults - _hits.Count;
+                var matches = await doc.SearchPageAsync(page, query, matchCase, wholeWord, token, remaining + 1);
+                if (token.IsCancellationRequested || doc != _doc) return;
+                if (matches.Count > remaining)
+                {
+                    matches.RemoveRange(remaining, matches.Count - remaining);
+                    SearchResultsTruncated = true;
+                }
+                if (matches.Count == 0 && SearchResultsTruncated) break;
                 if (matches.Count == 0) continue;
 
-                int insertAt = _hits.FindIndex(h => h.Page > page);
-                if (insertAt < 0) insertAt = _hits.Count;
-                _hits.InsertRange(insertAt, matches);
-                _hitsByPage[page] = matches;
-                if (_currentHit < 0)
+                int insertAt = 0;
+                while (insertAt < _hits.Count && _hits[insertAt].Page < page) insertAt++;
+                bool first = _currentHit < 0;
+                _publishingSearchResults = true;
+                try
                 {
-                    _currentHit = insertAt;
-                    ShowCurrentHit();
+                    for (int index = 0; index < matches.Count; index++) _hits.Insert(insertAt + index, matches[index]);
+                    _hitsByPage[page] = matches;
+                    if (first) _currentHit = insertAt;
+                    else if (insertAt <= _currentHit) _currentHit += matches.Count;
                 }
-                else if (insertAt <= _currentHit)
+                finally
                 {
-                    _currentHit += matches.Count;
+                    _publishingSearchResults = false;
                 }
+                if (first) ShowCurrentHit();
                 InvalidateOverlay();
                 SearchChanged?.Invoke(this, EventArgs.Empty);
+                if (SearchResultsTruncated) break;
             }
         }
         catch (OperationCanceledException)
@@ -2233,9 +2271,10 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            if (!token.IsCancellationRequested && doc == _doc) SearchFailed = true;
         }
 
-        if (!token.IsCancellationRequested)
+        if (!token.IsCancellationRequested && doc == _doc)
         {
             IsSearching = false;
             SearchChanged?.Invoke(this, EventArgs.Empty);
@@ -2256,8 +2295,18 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         ShowCurrentHit();
     }
 
+    public void SelectSearchResult(SearchMatch match)
+    {
+        if (_publishingSearchResults) return;
+        int index = _hits.IndexOf(match);
+        if (index < 0) return;
+        _currentHit = index;
+        ShowCurrentHit();
+    }
+
     private void ShowCurrentHit()
     {
+        CancelNavigation();
         var hit = _hits[_currentHit];
         if (hit.Rects.Length > 0)
         {

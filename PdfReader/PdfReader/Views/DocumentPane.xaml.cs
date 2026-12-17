@@ -50,6 +50,7 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     private const double ThumbnailMaxWidth = 120;
     private const double ThumbnailMaxHeight = 160;
     private const int ThumbnailCacheSize = 40;
+    private const int SearchPreviewCacheSize = 200;
 
     private readonly PdfDocument _document;
     private readonly List<ThumbnailItem> _thumbQueue = [];
@@ -65,6 +66,24 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     private bool _syncingThumbnail;
     private bool _sidebarOpen;
     private bool _showOutline;
+    private bool _showSearchResults;
+    private bool? _sidebarBeforeSearch;
+    private bool _switchingSearchUi;
+    private int _searchOpenVersion;
+    private (string Text, bool MatchCase, bool WholeWord)? _searchedQuery;
+    private int _searchedVersion = -1;
+    private bool _syncingSearchResults;
+    private SearchMatch? _lastSearchSelection;
+    private readonly Dictionary<SearchMatch, SearchPreview> _searchPreviews = new(ReferenceEqualityComparer.Instance);
+    private readonly Queue<SearchMatch> _searchPreviewOrder = new();
+    private readonly Queue<SearchMatch> _searchPreviewQueue = new();
+    private readonly HashSet<SearchMatch> _visibleSearchPreviews = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<ListBoxItem> _searchPreviewContainers = [];
+    private CancellationTokenSource? _searchPreviewCancellation;
+    private SearchMatch? _searchPreviewInFlight;
+    private int _searchPreviewVersion = -1;
+    private bool _searchPreviewBusy;
+    private bool _searchPreviewRefreshScheduled;
     private bool _fullScreen;
     private bool _closed;
     private List<OutlineNode>? _outline;
@@ -88,6 +107,7 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
         View.ZoomChanged += (_, _) => Notify(nameof(ZoomPercent));
         View.ViewModeChanged += (_, _) => OnViewModeChanged();
         View.SearchChanged += (_, _) => UpdateSearchStatus();
+        SearchResultsList.ItemContainerGenerator.StatusChanged += (_, _) => ScheduleSearchPreviewRefresh();
         View.HistoryChanged += (_, _) => Notify(nameof(CanGoBack));
         View.Scrolled += (_, _) =>
         {
@@ -108,6 +128,7 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
             {
                 ClearThumbnailCache(requestMemoryTrim: true);
             }
+            UpdateSearchResultsBinding();
         };
 
         _scrollSidebarSync = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(95) };
@@ -182,7 +203,11 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     public bool IsSidebarOpen
     {
         get => _sidebarOpen;
-        set => SetSidebarOpen(value, persist: true);
+        set
+        {
+            if (_sidebarBeforeSearch.HasValue) _sidebarBeforeSearch = value;
+            SetSidebarOpen(value, persist: true);
+        }
     }
 
     private void Notify([CallerMemberName] string? name = null) =>
@@ -197,6 +222,9 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     {
         if (_closed) return;
         _closed = true;
+        UpdateSearchResultsBinding();
+        _searchPreviews.Clear();
+        _searchPreviewOrder.Clear();
         SaveState();
         _searchDelay.Stop();
         _indicatorHide.Stop();
@@ -282,8 +310,8 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
         }
         catch (Exception ex) when (ex is PrintQueueException or PrintSystemException or InvalidOperationException)
         {
-            MessageBox.Show(Window.GetWindow(this), "Printing failed.\n\n" + ex.Message, "PDF Reader",
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            Mouse.OverrideCursor = null;
+            MessageDialog.Show(Window.GetWindow(this), ex.Message, "Printing failed", MessageBoxImage.Error);
         }
         finally
         {
@@ -308,7 +336,7 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
 
     private void SyncSelectedThumbnail()
     {
-        if (!_sidebarOpen || _fullScreen || _showOutline || View.CurrentPage >= _thumbnails.Length) return;
+        if (!_sidebarOpen || _fullScreen || _showOutline || _showSearchResults || View.CurrentPage >= _thumbnails.Length) return;
         _syncingThumbnail = true;
         ThumbnailList.SelectedIndex = View.CurrentPage;
         ThumbnailList.ScrollIntoView(_thumbnails[View.CurrentPage]);
@@ -328,7 +356,7 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
 
         double height = PageIndicator.ActualHeight > 0 ? PageIndicator.ActualHeight : 26;
         // Stay clear of the find bar, which shares the top-right corner.
-        double top = IsSearchOpen ? SearchPanel.Margin.Top + SearchPanel.ActualHeight + 8 : 8;
+        double top = SearchPanel.Visibility == Visibility.Visible ? SearchPanel.Margin.Top + SearchPanel.ActualHeight + 8 : 8;
         double track = Math.Max(0, Scroller.ActualHeight - height - top - 8);
         // Translate on the render thread instead of mutating Margin (which invalidates Grid Arrange every pixel).
         PageIndicatorTransform.Y = Math.Round(top + View.VerticalFraction * track);
@@ -377,7 +405,7 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
         catch (System.Runtime.InteropServices.ExternalException) { }
     }
 
-    private void OnFindSelectionClick(object sender, RoutedEventArgs e) => ShowSearch();
+    private void OnFindSelectionClick(object sender, RoutedEventArgs e) => ShowSearchCore(showResults: false, useSelection: true);
     private void OnHandToolClick(object sender, RoutedEventArgs e) => View.IsHandTool = HandToolMenuItem.IsChecked;
 
     private async void OnPropertiesClick(object sender, RoutedEventArgs e)
@@ -409,11 +437,11 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     private void ApplySidebarVisibility()
     {
         bool wasVisible = Sidebar.Visibility == Visibility.Visible;
-        bool visible = _sidebarOpen && !_fullScreen;
+        bool visible = _sidebarOpen && (!_fullScreen || _showSearchResults);
         Sidebar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         Splitter.Visibility = Sidebar.Visibility;
         SidebarColumn.Width = visible
-            ? new GridLength(Math.Clamp(AppSettings.Current.SidebarWidth, 120, 480))
+            ? new GridLength(Math.Clamp(Math.Max(AppSettings.Current.SidebarWidth, _showSearchResults ? 280 : 120), 120, 480))
             : new GridLength(0);
         if (!visible)
         {
@@ -431,33 +459,60 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
 
     private void OnThumbnailsTabChecked(object sender, RoutedEventArgs e)
     {
-        if (!_showOutline) return;
+        if (!_showOutline && !_showSearchResults) return;
+        LeaveSidebarSearch();
         _showOutline = false;
+        _showSearchResults = false;
         UpdateSidebarTab();
+        ApplySidebarVisibility();
         SyncSelectedThumbnail();
     }
 
     private void OnOutlineTabChecked(object sender, RoutedEventArgs e)
     {
-        if (_showOutline) return;
+        if (_showOutline && !_showSearchResults) return;
+        LeaveSidebarSearch();
         _showOutline = true;
+        _showSearchResults = false;
         ClearThumbnailCache();
         UpdateSidebarTab();
+        ApplySidebarVisibility();
         UpdateCurrentChapter(reveal: true);
+    }
+
+    private void OnSearchResultsTabChecked(object sender, RoutedEventArgs args)
+    {
+        if (!_showSearchResults) ShowSearchCore(showResults: true, useSelection: false);
+    }
+
+    private void LeaveSidebarSearch()
+    {
+        if (!_showSearchResults) return;
+        _searchOpenVersion++;
+        _showSearchResults = false;
+        SidebarSearchPanel.Visibility = Visibility.Collapsed;
+        _sidebarBeforeSearch = null;
+        _searchDelay.Stop();
+        _searchedQuery = null;
+        View.ClearSearch();
     }
 
     private void UpdateSidebarTab()
     {
-        ThumbnailsTab.IsChecked = !_showOutline;
-        OutlineTab.IsChecked = _showOutline;
-        SidebarTitle.Text = _showOutline ? "Bookmarks" : "Pages";
-        ThumbnailList.Visibility = _showOutline ? Visibility.Collapsed : Visibility.Visible;
+        ThumbnailsTab.IsChecked = !_showOutline && !_showSearchResults;
+        OutlineTab.IsChecked = _showOutline && !_showSearchResults;
+        SearchResultsTab.IsChecked = _showSearchResults;
+        SidebarTitle.Text = _showSearchResults ? "Search results" : _showOutline ? "Bookmarks" : "Pages";
+        ThumbnailList.Visibility = !_showOutline && !_showSearchResults ? Visibility.Visible : Visibility.Collapsed;
+        SidebarSearchPanel.Visibility = _showSearchResults ? Visibility.Visible : Visibility.Collapsed;
+        SearchResultsList.Visibility = _showSearchResults ? Visibility.Visible : Visibility.Collapsed;
         bool hasOutline = _outline is { Count: > 0 };
-        OutlineTree.Visibility = _showOutline && hasOutline ? Visibility.Visible : Visibility.Collapsed;
-        OutlineActions.Visibility = _showOutline && _outline is { } o && o.Any(n => n.Children.Count > 0)
+        OutlineTree.Visibility = !_showSearchResults && _showOutline && hasOutline ? Visibility.Visible : Visibility.Collapsed;
+        OutlineActions.Visibility = !_showSearchResults && _showOutline && _outline is { } o && o.Any(n => n.Children.Count > 0)
             ? Visibility.Visible
             : Visibility.Collapsed;
-        NoOutlineText.Visibility = _showOutline && _outline is { Count: 0 } ? Visibility.Visible : Visibility.Collapsed;
+        NoOutlineText.Visibility = !_showSearchResults && _showOutline && _outline is { Count: 0 } ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSearchStatus();
     }
 
     private async void LoadOutline()
@@ -978,7 +1033,18 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
 
     // ================================================================ search
 
-    public bool IsSearchOpen => SearchPanel.Visibility == Visibility.Visible;
+    public bool IsSearchOpen => SearchPanel.Visibility == Visibility.Visible || SidebarSearchPanel.Visibility == Visibility.Visible;
+
+    private TextBox ActiveSearchBox => _showSearchResults ? SidebarSearchBox : SearchBox;
+
+    private (string Text, bool MatchCase, bool WholeWord) CurrentSearchQuery => _showSearchResults
+        ? (SidebarSearchBox.Text, SidebarMatchCaseToggle.IsChecked == true, SidebarWholeWordToggle.IsChecked == true)
+        : (SearchBox.Text, MatchCaseToggle.IsChecked == true, WholeWordToggle.IsChecked == true);
+
+    private void OnSearchPanelSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (PageIndicator.Visibility == Visibility.Visible) ShowPageIndicator();
+    }
 
     private void OnDocumentAreaSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -990,55 +1056,106 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
             - SearchPanel.BorderThickness.Left - SearchPanel.BorderThickness.Right);
     }
 
-    public async void ShowSearch()
+    public void ShowSearch() => ShowSearch(showResults: false);
+
+    public void ShowSearch(bool showResults) => ShowSearchCore(showResults, useSelection: true);
+
+    private async void ShowSearchCore(bool showResults, bool useSelection)
     {
         if (_closed) return;
-        bool wasOpen = IsSearchOpen;
-        SearchPanel.Visibility = Visibility.Visible;
-        if (View.HasSelection)
+        int version = ++_searchOpenVersion;
+        _searchDelay.Stop();
+        _switchingSearchUi = true;
+        try
+        {
+            SearchPanel.Visibility = showResults ? Visibility.Collapsed : Visibility.Visible;
+            if (showResults)
+            {
+                _sidebarBeforeSearch ??= _sidebarOpen;
+                _showSearchResults = true;
+                _lastSearchSelection = null;
+                ClearThumbnailCache();
+                SetSidebarOpen(true, persist: false);
+                UpdateSidebarTab();
+            }
+            else
+            {
+                _showSearchResults = false;
+                UpdateSidebarTab();
+                if (_sidebarBeforeSearch is bool open) SetSidebarOpen(open, persist: false);
+                _sidebarBeforeSearch = null;
+            }
+        }
+        finally { _switchingSearchUi = false; }
+        RunSearch();
+        var box = ActiveSearchBox;
+        string initialText = box.Text;
+        if (View.HasSelection && (useSelection || initialText.Length == 0))
         {
             var selected = await View.GetSelectedTextAsync();
-            if (_closed || !IsSearchOpen) return;
+            if (_closed || !IsSearchOpen || version != _searchOpenVersion || box.Text != initialText) return;
             var line = selected?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
-            if (!string.IsNullOrEmpty(line)) SearchBox.Text = line.Length > 100 ? line[..100] : line;
+            if (!string.IsNullOrEmpty(line))
+            {
+                box.Text = line.Length > 100 ? line[..100] : line;
+                RunSearch();
+            }
         }
-        if (!wasOpen && SearchBox.Text.Length > 0)
-        {
-            _searchDelay.Stop();
-            RunSearch();
-        }
-        SearchBox.Focus();
-        SearchBox.SelectAll();
+        box.Focus();
+        box.SelectAll();
     }
 
     public void CloseSearch()
     {
+        _searchOpenVersion++;
         SearchPanel.Visibility = Visibility.Collapsed;
+        SidebarSearchPanel.Visibility = Visibility.Collapsed;
         _searchDelay.Stop();
+        _showSearchResults = false;
+        _searchedQuery = null;
         View.ClearSearch();
+        UpdateSidebarTab();
+        if (_sidebarBeforeSearch is bool open) SetSidebarOpen(open, persist: false);
+        _sidebarBeforeSearch = null;
         View.Focus();
     }
 
     public void FindNext()
     {
-        if (!IsSearchOpen) ShowSearch();
+        if (!IsSearchOpen) ShowSearchCore(showResults: false, useSelection: false);
+        else if (_searchDelay.IsEnabled) RunSearch();
         else View.FindNext();
     }
 
     public void FindPrevious()
     {
-        if (!IsSearchOpen) ShowSearch();
+        if (!IsSearchOpen) ShowSearchCore(showResults: false, useSelection: false);
+        else if (_searchDelay.IsEnabled) RunSearch();
         else View.FindPrevious();
     }
 
-    private void RunSearch() =>
-        View.Search(SearchBox.Text, MatchCaseToggle.IsChecked == true, WholeWordToggle.IsChecked == true);
+    private void RunSearch()
+    {
+        if (_closed || _switchingSearchUi || !IsSearchOpen) return;
+        _searchDelay.Stop();
+        var query = CurrentSearchQuery;
+        if (_searchedQuery != query || _searchedVersion != View.SearchVersion || View.SearchFailed)
+        {
+            _searchedQuery = query;
+            View.Search(query.Text, query.MatchCase, query.WholeWord);
+            _searchedVersion = View.SearchVersion;
+        }
+        UpdateSearchStatus();
+    }
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
         SearchPlaceholder.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SidebarSearchPlaceholder.Visibility = SidebarSearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_switchingSearchUi || !IsSearchOpen || !ReferenceEquals(sender, ActiveSearchBox)) return;
         _searchDelay.Stop();
-        _searchDelay.Start();
+        if (ActiveSearchBox.Text.Length > 0) _searchDelay.Start();
+        View.ClearSearch();
     }
 
     private void OnSearchKeyDown(object sender, KeyEventArgs e)
@@ -1070,7 +1187,8 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
 
     private void OnSearchOptionClick(object sender, RoutedEventArgs e)
     {
-        _searchDelay.Stop();
+        bool sidebar = ReferenceEquals(sender, SidebarMatchCaseToggle) || ReferenceEquals(sender, SidebarWholeWordToggle);
+        if (!IsSearchOpen || sidebar != _showSearchResults) return;
         RunSearch();
     }
 
@@ -1078,11 +1196,208 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     private void OnFindNextClick(object sender, RoutedEventArgs e) => View.FindNext();
     private void OnCloseSearchClick(object sender, RoutedEventArgs e) => CloseSearch();
 
+    private void OnSearchResultSelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!_syncingSearchResults && SearchResultsList.SelectedItem is SearchMatch match) View.SelectSearchResult(match);
+    }
+
+    private void OnSearchResultClick(object sender, MouseButtonEventArgs args)
+    {
+        if (args.OriginalSource is DependencyObject source &&
+            ItemsControl.ContainerFromElement(SearchResultsList, source) is ListBoxItem { DataContext: SearchMatch match })
+            View.SelectSearchResult(match);
+    }
+
+    private void OnSearchResultsKeyDown(object sender, KeyEventArgs args)
+    {
+        if (args.Key == Key.Enter && SearchResultsList.SelectedItem is SearchMatch match)
+        {
+            View.SelectSearchResult(match);
+            View.Focus();
+            args.Handled = true;
+        }
+    }
+
+    private bool AreSearchPreviewsActive => !_closed && !_switchingSearchUi && IsVisible && IsSearchOpen && _showSearchResults &&
+        _sidebarOpen && SearchResultsList.IsVisible;
+
+    private void OnSearchResultsVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (View != null) UpdateSearchStatus();
+    }
+
+    private void OnSearchResultsScrollChanged(object sender, ScrollChangedEventArgs args) => ScheduleSearchPreviewRefresh();
+
+    private void CancelSearchPreviewRequest()
+    {
+        _searchPreviewCancellation?.Cancel();
+        _searchPreviewCancellation?.Dispose();
+        _searchPreviewCancellation = null;
+    }
+
+    private void UntrackSearchPreviewContainer(ListBoxItem container)
+    {
+        container.DataContextChanged -= OnSearchPreviewDataContextChanged;
+        container.Unloaded -= OnSearchPreviewContainerUnloaded;
+        container.Tag = null;
+        _searchPreviewContainers.Remove(container);
+    }
+
+    private void StopSearchPreviews()
+    {
+        CancelSearchPreviewRequest();
+        _searchPreviewQueue.Clear();
+        _visibleSearchPreviews.Clear();
+        foreach (var container in _searchPreviewContainers.ToArray()) UntrackSearchPreviewContainer(container);
+    }
+
+    private void UpdateSearchResultsBinding()
+    {
+        if (_searchPreviewVersion != View.SearchVersion)
+        {
+            StopSearchPreviews();
+            _searchPreviews.Clear();
+            _searchPreviewOrder.Clear();
+            _searchPreviewVersion = View.SearchVersion;
+        }
+        if (!AreSearchPreviewsActive)
+        {
+            StopSearchPreviews();
+            _syncingSearchResults = true;
+            try { SearchResultsList.ItemsSource = null; }
+            finally { _syncingSearchResults = false; }
+            _lastSearchSelection = null;
+            return;
+        }
+        if (SearchResultsList.ItemsSource == null)
+        {
+            _syncingSearchResults = true;
+            try { SearchResultsList.ItemsSource = View.SearchResults; }
+            finally { _syncingSearchResults = false; }
+        }
+        ScheduleSearchPreviewRefresh();
+    }
+
+    private void OnSearchPreviewDataContextChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (sender is ListBoxItem container) container.Tag = null;
+        ScheduleSearchPreviewRefresh();
+    }
+
+    private void OnSearchPreviewContainerUnloaded(object sender, RoutedEventArgs args)
+    {
+        if (sender is ListBoxItem container) UntrackSearchPreviewContainer(container);
+        ScheduleSearchPreviewRefresh();
+    }
+
+    private static IEnumerable<ListBoxItem> SearchPreviewContainers(DependencyObject parent)
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is ListBoxItem container) yield return container;
+            else
+                foreach (var descendant in SearchPreviewContainers(child)) yield return descendant;
+        }
+    }
+
+    private void ScheduleSearchPreviewRefresh()
+    {
+        if (_searchPreviewRefreshScheduled || !AreSearchPreviewsActive) return;
+        _searchPreviewRefreshScheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _searchPreviewRefreshScheduled = false;
+            if (!AreSearchPreviewsActive) return;
+            _visibleSearchPreviews.Clear();
+            _searchPreviewQueue.Clear();
+            var realized = SearchPreviewContainers(SearchResultsList).ToHashSet();
+            foreach (var stale in _searchPreviewContainers.Where(container => !realized.Contains(container)).ToArray())
+                UntrackSearchPreviewContainer(stale);
+            foreach (var container in realized)
+            {
+                if (_searchPreviewContainers.Add(container))
+                {
+                    container.DataContextChanged += OnSearchPreviewDataContextChanged;
+                    container.Unloaded += OnSearchPreviewContainerUnloaded;
+                }
+                if (container.DataContext is not SearchMatch match) continue;
+                container.Tag = _searchPreviews.GetValueOrDefault(match);
+                if (!container.IsVisible || container.ActualHeight <= 0) continue;
+                var bounds = container.TransformToAncestor(SearchResultsList).TransformBounds(new Rect(container.RenderSize));
+                if (bounds.Bottom <= 0 || bounds.Top >= SearchResultsList.ActualHeight) continue;
+                _visibleSearchPreviews.Add(match);
+                if (container.Tag == null && !ReferenceEquals(match, _searchPreviewInFlight)) _searchPreviewQueue.Enqueue(match);
+            }
+            if (_searchPreviewInFlight != null && !_visibleSearchPreviews.Contains(_searchPreviewInFlight)) CancelSearchPreviewRequest();
+            ProcessSearchPreviews();
+        });
+    }
+
+    private async void ProcessSearchPreviews()
+    {
+        if (_searchPreviewBusy || !AreSearchPreviewsActive || _searchPreviewQueue.Count == 0) return;
+        _searchPreviewBusy = true;
+        int version = View.SearchVersion;
+        var cancellation = _searchPreviewCancellation ??= new CancellationTokenSource();
+        var token = cancellation.Token;
+        try
+        {
+            while (AreSearchPreviewsActive && version == View.SearchVersion && !token.IsCancellationRequested && _searchPreviewQueue.Count > 0)
+            {
+                var match = _searchPreviewQueue.Dequeue();
+                if (!_visibleSearchPreviews.Contains(match) || _searchPreviews.ContainsKey(match)) continue;
+                _searchPreviewInFlight = match;
+                SearchPreview preview;
+                try { preview = await _document.GetSearchPreviewAsync(match, token).WaitAsync(token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    preview = new SearchPreview("Preview unavailable", string.Empty, string.Empty);
+                }
+                if (token.IsCancellationRequested || version != View.SearchVersion || !AreSearchPreviewsActive) break;
+                if (!_visibleSearchPreviews.Contains(match)) continue;
+                _searchPreviews.Add(match, preview);
+                _searchPreviewOrder.Enqueue(match);
+                while (_searchPreviews.Count > SearchPreviewCacheSize) _searchPreviews.Remove(_searchPreviewOrder.Dequeue());
+                foreach (var container in _searchPreviewContainers)
+                    if (ReferenceEquals(container.DataContext, match)) container.Tag = preview;
+            }
+        }
+        finally
+        {
+            _searchPreviewInFlight = null;
+            _searchPreviewBusy = false;
+            if (AreSearchPreviewsActive && _searchPreviewQueue.Count > 0) ProcessSearchPreviews();
+        }
+    }
+
     private void UpdateSearchStatus()
     {
         int count = View.SearchMatchCount;
-        SearchStatusText.Text = SearchBox.Text.Length == 0 ? string.Empty
-            : count == 0 ? (View.IsSearching ? "Searching…" : "No results")
-            : $"{View.SearchCurrentIndex + 1} of {count}{(View.IsSearching ? "+" : string.Empty)}";
+        bool searching = View.IsSearching || _searchDelay.IsEnabled;
+        string text = ActiveSearchBox.Text;
+        string empty = text.Length == 0 ? string.Empty
+            : searching ? "Searching\u2026" : View.SearchFailed ? "Search failed" : "No results";
+        string status = text.Length == 0 ? string.Empty
+            : count == 0 ? empty
+            : $"{View.SearchCurrentIndex + 1:N0} of {count:N0}{(searching || View.SearchResultsTruncated ? "+" : string.Empty)}{(View.SearchFailed ? " (incomplete)" : string.Empty)}";
+        var statusText = _showSearchResults ? SidebarSearchStatusText : SearchStatusText;
+        statusText.Text = status;
+        statusText.Visibility = status.Length == 0 || _showSearchResults && count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SearchResultsEmpty.Text = empty;
+        SearchResultsEmpty.Visibility = _showSearchResults && count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSearchResultsBinding();
+        if (SearchResultsList.ItemsSource == null) return;
+        var current = View.CurrentSearchMatch;
+        bool changed = !ReferenceEquals(current, _lastSearchSelection);
+        _syncingSearchResults = true;
+        try
+        {
+            SearchResultsList.SelectedItem = current;
+            if (_showSearchResults && changed && current != null) SearchResultsList.ScrollIntoView(current);
+        }
+        finally { _syncingSearchResults = false; }
+        _lastSearchSelection = current;
     }
 }

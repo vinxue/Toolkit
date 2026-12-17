@@ -24,7 +24,15 @@ public readonly record struct PdfDestination(int PageIndex, double? PageX, doubl
 /// <summary>Rects are normalized (0..1) to the page as displayed with its own /Rotate applied.</summary>
 public sealed record PdfLink(Rect[] Rects, PdfDestination? Destination, string? Uri);
 
-public sealed record SearchMatch(int Page, int CharIndex, int Length, Rect[] Rects);
+public sealed record SearchMatch(int Page, int CharIndex, int Length, Rect[] Rects)
+{
+    public int PageNumber => Page + 1;
+}
+
+internal sealed record SearchPreview(string ContextBefore, string MatchedText, string ContextAfter)
+{
+    public string Preview => ContextBefore + MatchedText + ContextAfter;
+}
 
 /// <summary>Inclusive character range on one page; End may exceed the page's character count.</summary>
 public readonly record struct TextRange(int Page, int Start, int End);
@@ -262,7 +270,29 @@ public sealed unsafe class PdfDocument
 
     public Task<List<SearchMatch>> SearchPageAsync(int page, string query, bool matchCase, bool wholeWord,
         CancellationToken token) =>
-        PdfiumWorker.Run(() => SearchPage(page, query, matchCase, wholeWord), WorkPriority.Low, token);
+        SearchPageAsync(page, query, matchCase, wholeWord, token, 10000);
+
+    internal Task<List<SearchMatch>> SearchPageAsync(int page, string query, bool matchCase, bool wholeWord,
+        CancellationToken token, int maxMatches) =>
+        PdfiumWorker.Run(() => SearchPage(page, query, matchCase, wholeWord, token, Math.Clamp(maxMatches, 1, 10001)), WorkPriority.Low, token);
+
+    internal Task<SearchPreview> GetSearchPreviewAsync(SearchMatch match, CancellationToken token) =>
+        PdfiumWorker.Run(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            var text = GetTextPage(GetEntry(match.Page));
+            token.ThrowIfCancellationRequested();
+            int characters = Native.FPDFText_CountChars(text);
+            int index = Math.Clamp(match.CharIndex, 0, characters);
+            int count = Math.Clamp(match.Length, 0, characters - index);
+            int before = Math.Max(0, index - 36);
+            int end = index + count;
+            int after = Math.Min(36, characters - end);
+            return new SearchPreview(
+                (before > 0 ? "\u2026" : string.Empty) + ReadSearchFragment(text, before, index - before).TrimStart(),
+                ReadSearchFragment(text, index, Math.Min(count, 80)) + (count > 80 ? "\u2026" : string.Empty),
+                ReadSearchFragment(text, end, after).TrimEnd() + (end + after < characters ? "\u2026" : string.Empty));
+        }, WorkPriority.Low, token);
 
     public Task<PdfLink[]> GetLinksAsync(int page) =>
         PdfiumWorker.Run(() => GetLinks(page), WorkPriority.Normal);
@@ -787,7 +817,24 @@ public sealed unsafe class PdfDocument
 
     private static bool EndsWithNewLine(StringBuilder sb) => sb[^1] is '\n' or '\r';
 
-    private List<SearchMatch> SearchPage(int pageIndex, string query, bool matchCase, bool wholeWord)
+    private static string ReadSearchFragment(IntPtr text, int start, int count)
+    {
+        if (count <= 0) return string.Empty;
+        var buffer = new char[count * 2 + 1];
+        int length;
+        fixed (char* pointer = buffer)
+            length = Math.Clamp(Native.FPDFText_GetText(text, start, count, (ushort*)pointer) - 1, 0, buffer.Length);
+        var result = new StringBuilder(length);
+        for (int index = 0; index < length; index++)
+        {
+            char character = char.IsWhiteSpace(buffer[index]) || char.IsControl(buffer[index]) ? ' ' : buffer[index];
+            if (character != ' ' || result.Length == 0 || result[^1] != ' ') result.Append(character);
+        }
+        return result.ToString();
+    }
+
+    private List<SearchMatch> SearchPage(int pageIndex, string query, bool matchCase, bool wholeWord,
+        CancellationToken token, int maxMatches)
     {
         if (_closed || _doc == IntPtr.Zero) throw new ObjectDisposedException(nameof(PdfDocument));
         if ((uint)pageIndex >= (uint)PageCount) throw new ArgumentOutOfRangeException(nameof(pageIndex));
@@ -815,6 +862,7 @@ public sealed unsafe class PdfDocument
 
         try
         {
+            int characters = Native.FPDFText_CountChars(text);
             uint flags = (matchCase ? Native.FPDF_MATCHCASE : 0) | (wholeWord ? Native.FPDF_MATCHWHOLEWORD : 0);
             fixed (char* q = query)
             {
@@ -822,11 +870,12 @@ public sealed unsafe class PdfDocument
                 if (handle == IntPtr.Zero) return matches;
                 try
                 {
-                    while (Native.FPDFText_FindNext(handle) != 0 && matches.Count < 10000)
+                    while (matches.Count < maxMatches && Native.FPDFText_FindNext(handle) != 0)
                     {
+                        token.ThrowIfCancellationRequested();
                         int index = Native.FPDFText_GetSchResultIndex(handle);
                         int count = Native.FPDFText_GetSchCount(handle);
-                        if (count <= 0) continue;
+                        if (index < 0 || index >= characters || count <= 0) continue;
                         matches.Add(new SearchMatch(pageIndex, index, count, RectsFor(page, text, index, count)));
                     }
                 }

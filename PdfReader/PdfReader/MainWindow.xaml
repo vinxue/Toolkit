@@ -21,6 +21,7 @@
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <RoutedUICommand x:Key="ReopenClosedTabCommand" Text="Reopen closed tab" />
         <SolidColorBrush x:Key="PdfFileBrush" Color="#EB1000" />
         <SolidColorBrush x:Key="PdfBadgeFill" Color="#18D13438" />
         <SolidColorBrush x:Key="PdfBadgeAccent" Color="#D13438" />
@@ -95,9 +96,10 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Title bar: menu button, tabs, open button, drag area, caption buttons -->
+        <!-- Title bar: menu and home buttons, tabs, open button, drag area, caption buttons -->
         <Grid x:Name="TitleBar" Height="40" SizeChanged="OnTitleBarSizeChanged">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -115,6 +117,7 @@
                         <Separator />
                         <MenuItem x:Name="PrintMenuItem" Header="Print…" InputGestureText="Ctrl+P" Click="OnPrintClick" />
                         <MenuItem x:Name="CloseTabMenuItem" Header="Close tab" InputGestureText="Ctrl+W" Click="OnCloseActiveTabClick" />
+                        <MenuItem Header="Reopen closed tab" InputGestureText="Ctrl+Shift+T" Command="{StaticResource ReopenClosedTabCommand}" />
                         <MenuItem x:Name="ShowInFolderMenuItem" Header="Show in folder" Click="OnShowInFolderClick" />
                         <MenuItem x:Name="PropertiesMenuItem" Header="Document properties…" InputGestureText="Ctrl+D" Click="OnPropertiesClick" />
                         <Separator />
@@ -129,7 +132,10 @@
                     </ContextMenu>
                 </Button.ContextMenu>
             </Button>
-            <ListBox x:Name="TabList" Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="0"
+            <Button x:Name="HomeButton" Grid.Column="1" Style="{StaticResource IconButton}" Content="&#xE80F;"
+                    Width="36" Margin="0,0,4,0" VerticalAlignment="Center" ToolTip="Home"
+                    WindowChrome.IsHitTestVisibleInChrome="True" Click="OnHomeClick" />
+            <ListBox x:Name="TabList" Grid.Column="2" Background="Transparent" BorderThickness="0" Padding="0"
                      VerticalAlignment="Bottom" Margin="0,0,0,2"
                      WindowChrome.IsHitTestVisibleInChrome="True"
                      ItemContainerStyle="{StaticResource DocumentTabItem}"
@@ -152,6 +158,7 @@
                                     <MenuItem Header="Close tab" InputGestureText="Ctrl+W" Click="OnTabMenuClose" />
                                     <MenuItem Header="Close other tabs" Click="OnTabMenuCloseOthers" />
                                     <MenuItem Header="Close tabs to the right" Click="OnTabMenuCloseRight" />
+                                    <MenuItem Header="Reopen closed tab" InputGestureText="Ctrl+Shift+T" Command="{StaticResource ReopenClosedTabCommand}" />
                                     <Separator />
                                     <MenuItem Header="Reload" InputGestureText="F5" Click="OnTabMenuReload" />
                                     <MenuItem Header="Show in folder" Click="OnTabMenuShowInFolder" />
@@ -174,7 +181,7 @@
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+            <StackPanel Grid.Column="3" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
                 <Button x:Name="TabListButton" Style="{StaticResource IconButton}" Content="&#xE70D;" FontSize="12"
                         ToolTip="All tabs" Click="OnTabListButtonClick" Visibility="Collapsed">
                     <Button.ContextMenu>
@@ -184,7 +191,7 @@
                 <Button x:Name="OpenTabButton" Style="{StaticResource IconButton}" Content="&#xE710;" FontSize="14"
                         ToolTip="Open file (Ctrl+O)" Click="OnOpenClick" />
             </StackPanel>
-            <controls:CaptionButtons Grid.Column="4" />
+            <controls:CaptionButtons Grid.Column="5" />
         </Grid>
 
         <!-- Toolbar: like Edge's PDF viewer, navigation and zoom sit in the centre. -->

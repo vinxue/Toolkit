@@ -1,12 +1,16 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using PdfReader.Core;
+using PdfReader.Views;
 
 namespace PdfReader;
 
 public partial class App : Application
 {
+    private bool _showingMessageDialog;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         var files = e.Args
@@ -54,7 +58,21 @@ public partial class App : Application
 
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        MessageBox.Show(MainWindow, e.Exception.Message, "PDF Reader", MessageBoxButton.OK, MessageBoxImage.Error);
-        e.Handled = true;
+        if (_showingMessageDialog)
+        {
+            e.Handled = true;
+            Trace.TraceError("Additional dispatcher exception: {0}", e.Exception);
+            return;
+        }
+        _showingMessageDialog = true;
+        try
+        {
+            MessageDialog.Show(MainWindow, e.Exception.Message, "An error occurred", MessageBoxImage.Error);
+            e.Handled = true;
+        }
+        finally
+        {
+            _showingMessageDialog = false;
+        }
     }
 }
