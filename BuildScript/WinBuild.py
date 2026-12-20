@@ -16,6 +16,7 @@ solution_paths = [
     ("ImgConverter", "Win32"),
     (r"Internal\IkgfDecode", "Any CPU"),
     ("KbSim", "Win32"),
+    ("Luma", "dotnet"),
     ("Memo", "dotnet"),
     ("Nexus", "dotnet"),
     ("NexusClassic", "dotnet"),

@@ -1,0 +1,61 @@
+<Window x:Class="Luma.Views.EditAppDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Add App"
+        Width="440"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="Transparent">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="48"
+                            GlassFrameThickness="-1"
+                            ResizeBorderThickness="0"
+                            CornerRadius="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border Background="{DynamicResource LayerFillColorDefaultBrush}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            Padding="20"
+            MouseLeftButtonDown="Header_MouseLeftButtonDown">
+        <StackPanel>
+            <TextBlock x:Name="TitleText"
+                       Text="Add App"
+                       FontSize="16"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                       Margin="0,0,0,16"/>
+
+            <TextBlock Text="Name *" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,5"/>
+            <TextBox x:Name="NameBox" Margin="0,0,0,12"/>
+
+            <TextBlock Text="Path / Command / URL *" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,5"/>
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="PathBox" Grid.Column="0" Margin="0,0,8,0"/>
+                <Button Grid.Column="1" Content="Browse..." Padding="12,6" Click="Browse_Click"/>
+            </Grid>
+
+            <TextBlock Text="Aliases (optional)" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,5"/>
+            <TextBox x:Name="AliasesBox" Margin="0,0,0,12"/>
+
+            <TextBlock Text="Arguments (optional)" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,5"/>
+            <TextBox x:Name="ArgumentsBox" Margin="0,0,0,18"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Cancel" Padding="14,6" IsCancel="True" Margin="0,0,8,0"/>
+                <Button Content="Save"
+                        Style="{DynamicResource AccentButtonStyle}"
+                        IsDefault="True"
+                        Click="Save_Click"/>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>
