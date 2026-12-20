@@ -20,6 +20,7 @@ solution_paths = [
     ("Nexus", "dotnet"),
     ("NexusClassic", "dotnet"),
     ("PCIe", "Win32"),
+    ("PdfAir", "dotnet"),
     ("PdfForge", "dotnet"),
     ("PdfKit", "Any CPU"),
     ("SecKit", "dotnet"),
