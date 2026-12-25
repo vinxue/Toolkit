@@ -13,12 +13,8 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Border Width="56" Height="56" CornerRadius="14" Margin="0,0,16,0"
-                    Background="{DynamicResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                <Image x:Name="AppIconImage" Width="38" Height="38" RenderOptions.BitmapScalingMode="HighQuality" />
-            </Border>
+            <Image x:Name="AppIconImage" Width="52" Height="52" Margin="0,0,16,0"
+                   VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="PDF Air" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />

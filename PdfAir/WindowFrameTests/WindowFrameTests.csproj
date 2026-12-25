@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>PdfAir.WindowFrameTests</AssemblyName>
+    <ApplicationManifest>../PdfAir/app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../PdfAir/Core/AppSettings.cs" Link="Core/AppSettings.cs" />
+    <Compile Include="../PdfAir/Controls/WindowFrame.cs" Link="Controls/WindowFrame.cs" />
+    <Compile Include="../PdfAir/Controls/FullscreenWindowController.cs" Link="Controls/FullscreenWindowController.cs" />
+    <Page Include="../PdfAir/Controls/CaptionButtons.xaml" Link="Controls/CaptionButtons.xaml" />
+    <Compile Include="../PdfAir/Controls/CaptionButtons.xaml.cs" Link="Controls/CaptionButtons.xaml.cs" />
+  </ItemGroup>
+</Project>

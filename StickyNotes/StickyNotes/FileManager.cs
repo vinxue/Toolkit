@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -106,8 +106,8 @@ namespace StickyNotes
         {
             var saveFileDialog = new SaveFileDialog
             {
-                Filter = "Rich Text Format (*.rtf)|*.rtf|Text Files (*.txt)|*.txt|All Files (*.*)|*.*",
-                DefaultExt = "rtf",
+                Filter = "Text Files (*.txt)|*.txt|Rich Text Format (*.rtf)|*.rtf|All Files (*.*)|*.*",
+                DefaultExt = "txt",
                 FileName = CurrentFileName
             };
 
@@ -145,8 +145,8 @@ namespace StickyNotes
 
             var openFileDialog = new OpenFileDialog
             {
-                Filter = "Rich Text Format (*.rtf)|*.rtf|Text Files (*.txt)|*.txt|All Files (*.*)|*.*",
-                DefaultExt = "rtf"
+                Filter = "Text Files (*.txt)|*.txt|Rich Text Format (*.rtf)|*.rtf|All Files (*.*)|*.*",
+                DefaultExt = "txt"
             };
 
             if (openFileDialog.ShowDialog(owner) == true)

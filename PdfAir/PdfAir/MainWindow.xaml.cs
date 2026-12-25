@@ -746,8 +746,7 @@ public partial class MainWindow : Window
         {
             if (!ZoomBox.IsKeyboardFocusWithin) SetZoomBoxText($"{pane.ZoomPercent}%");
             bool fitW = pane.ZoomMode == ZoomMode.FitWidth;
-            FitButton.Content = fitW ? "\uE9A6" : "\uE799";
-            FitButton.ToolTip = fitW ? "Fit to page (Ctrl+0)" : "Fit to width (Ctrl+2)";
+            SetFitButtonIcon(fitW);
             return;
         }
         UpdateUi();
@@ -775,7 +774,7 @@ public partial class MainWindow : Window
         {
             PageBox.Text = string.Empty;
             PageCountText.Text = string.Empty;
-            SidebarToggle.Content = "\uE8A0";
+            SidebarToggle.Content = "\uEA5B";
             SetZoomBoxText(string.Empty);
             return;
         }
@@ -784,16 +783,22 @@ public partial class MainWindow : Window
         PageCountText.Text = $"/ {pane.PageCount}";
         PrevPageButton.IsEnabled = pane.CurrentPageNumber > 1;
         NextPageButton.IsEnabled = pane.CurrentPageNumber < pane.PageCount;
-        // The icon itself shows the state (ClosePane when open), so no checked highlight.
-        SidebarToggle.Content = pane.IsSidebarOpen ? "\uE89F" : "\uE8A0";
+        // The icon itself shows the state (ClosePaneMirrored when open), so no checked highlight.
+        SidebarToggle.Content = pane.IsSidebarOpen ? "\uEA49" : "\uEA5B";
         SidebarToggle.ToolTip = pane.IsSidebarOpen ? "Hide sidebar (F4)" : "Show sidebar (F4)";
         if (!ZoomBox.IsKeyboardFocusWithin) SetZoomBoxText($"{pane.ZoomPercent}%");
         bool fitWidth = pane.ZoomMode == ZoomMode.FitWidth;
-        FitButton.Content = fitWidth ? "\uE9A6" : "\uE799";
-        FitButton.ToolTip = fitWidth ? "Fit to page (Ctrl+0)" : "Fit to width (Ctrl+2)";
+        SetFitButtonIcon(fitWidth);
         HandToolButton.IsChecked = pane.IsHandTool;
 
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateToolbarLayout);
+    }
+
+    private void SetFitButtonIcon(bool showFitPage)
+    {
+        FitPageGlyph.Visibility = showFitPage ? Visibility.Visible : Visibility.Collapsed;
+        FitWidthGlyph.Visibility = showFitPage ? Visibility.Collapsed : Visibility.Visible;
+        FitButton.ToolTip = showFitPage ? "Fit to page (Ctrl+0)" : "Fit to width (Ctrl+2)";
     }
 
     private void SetZoomBoxText(string text)

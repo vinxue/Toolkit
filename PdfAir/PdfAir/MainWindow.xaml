@@ -22,9 +22,7 @@
 
     <Window.Resources>
         <RoutedUICommand x:Key="ReopenClosedTabCommand" Text="Reopen closed tab" />
-        <SolidColorBrush x:Key="PdfFileBrush" Color="#EB1000" />
-        <SolidColorBrush x:Key="PdfBadgeFill" Color="#18D13438" />
-        <SolidColorBrush x:Key="PdfBadgeAccent" Color="#D13438" />
+        <SolidColorBrush x:Key="PdfFileBrush" Color="#DF3138" />
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
         <Style x:Key="WelcomeFileButton" TargetType="Button">
@@ -202,7 +200,7 @@
                 <ColumnDefinition x:Name="ToolbarRightColumn" Width="*" />
             </Grid.ColumnDefinitions>
             <StackPanel x:Name="LeftTools" Orientation="Horizontal" HorizontalAlignment="Left">
-                <Button x:Name="SidebarToggle" Style="{StaticResource IconButton}" Content="&#xE8A0;"
+                <Button x:Name="SidebarToggle" Style="{StaticResource IconButton}" Content="&#xEA5B;"
                         ToolTip="Show sidebar (F4)" Click="OnSidebarToggleClick" IsEnabled="False" />
             </StackPanel>
 
@@ -237,8 +235,16 @@
                     </ComboBox>
                     <Button Style="{StaticResource IconButton}" Content="&#xE8A3;" ToolTip="Zoom in (Ctrl+Plus)" Click="OnZoomInClick" />
                     <!-- Like Edge: one button that shows the mode it switches to. -->
-                    <Button x:Name="FitButton" Style="{StaticResource IconButton}" Content="&#xE9A6;"
-                            ToolTip="Fit to page (Ctrl+0)" Click="OnFitClick" />
+                    <Button x:Name="FitButton" Style="{StaticResource IconButton}"
+                            ToolTip="Fit to page (Ctrl+0)" Click="OnFitClick">
+                        <Grid Width="16" Height="16">
+                            <TextBlock x:Name="FitPageGlyph" Text="&#xE9A6;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Path x:Name="FitWidthGlyph" Visibility="Collapsed"
+                                  Data="M6.87629 7.92121C7.05813 8.12903 7.03707 8.44491 6.82925 8.62675L5.8307 9.50049H8.5C8.77614 9.50049 9 9.72435 9 10.0005C9 10.2766 8.77614 10.5005 8.5 10.5005H5.83075L6.82925 11.3742C7.03707 11.556 7.05813 11.8719 6.87629 12.0797C6.69445 12.2875 6.37857 12.3086 6.17075 12.1268L4.17075 10.3768C4.06224 10.2818 4 10.1446 4 10.0005C4 9.85628 4.06224 9.71912 4.17075 9.62418L6.17075 7.87418C6.37857 7.69234 6.69445 7.71339 6.87629 7.92121ZM14.1693 10.5005L13.1707 11.3742C12.9629 11.556 12.9419 11.8719 13.1237 12.0797C13.3056 12.2876 13.6214 12.3086 13.8293 12.1268L15.8293 10.3768C15.9378 10.2818 16 10.1447 16 10.0005C16 9.8563 15.9378 9.71914 15.8293 9.62419L13.8293 7.87419C13.6214 7.69235 13.3056 7.71341 13.1237 7.92123C12.9419 8.12905 12.9629 8.44493 13.1707 8.62677L14.1693 9.50049L11.5 9.50049C11.2239 9.50049 11 9.72435 11 10.0005C11 10.2766 11.2239 10.5005 11.5 10.5005L14.1693 10.5005ZM2 5.99805C2 4.89348 2.89543 3.99805 4 3.99805H16C17.1046 3.99805 18 4.89348 18 5.99805V14.0029C18 15.1075 17.1046 16.0029 16 16.0029H4C2.89543 16.0029 2 15.1075 2 14.0029V5.99805ZM4 4.99805C3.44772 4.99805 3 5.44576 3 5.99805V14.0029C3 14.5552 3.44772 15.0029 4 15.0029H16C16.5523 15.0029 17 14.5552 17 14.0029V5.99805C17 5.44576 16.5523 4.99805 16 4.99805H4Z"
+                                  Width="16" Height="16" Stretch="Uniform"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        </Grid>
+                    </Button>
                     <!-- Narrow windows collapse this group into OverflowButton (UpdateToolbarLayout). -->
                     <StackPanel x:Name="SecondaryTools" Orientation="Horizontal">
                     <Border Style="{StaticResource ToolbarSeparator}" />
@@ -298,14 +304,10 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Border Width="48" Height="48" CornerRadius="12" Margin="0,0,16,0"
-                                Background="{DynamicResource LayerFillColorDefaultBrush}"
-                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1">
-                            <Image x:Name="WelcomeIcon" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality" />
-                        </Border>
+                        <Image x:Name="WelcomeIcon" Width="48" Height="48" Margin="0,0,16,0"
+                               VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
-                            <TextBlock Text="PDF Air" FontSize="24" FontWeight="SemiBold"
+                            <TextBlock Text="Welcome to PDF Air" FontSize="24" FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis" />
                             <TextBlock x:Name="WelcomeSubtitle" Text="Fast, lightweight PDF viewer"
                                        FontSize="13" Margin="0,2,0,0"
@@ -408,24 +410,10 @@
                                                             <ColumnDefinition Width="Auto" SharedSizeGroup="DateCol" />
                                                         </Grid.ColumnDefinitions>
 
-                                                        <!-- Crisp vector PDF document badge -->
-                                                        <Border Width="36" Height="36" CornerRadius="8" Margin="0,0,14,0"
-                                                                Background="{StaticResource PdfBadgeFill}" VerticalAlignment="Center">
-                                                            <Grid Width="20" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                                <Path Data="M 2,1 L 12.5,1 L 18,6.5 L 18,22 C 18,22.6 17.6,23 17,23 L 2,23 C 1.4,23 1,22.6 1,22 L 1,2 C 1,1.4 1.4,1 2,1 Z"
-                                                                      Stroke="{StaticResource PdfBadgeAccent}" StrokeThickness="1.35"
-                                                                      StrokeLineJoin="Round" Fill="Transparent" />
-                                                                <Path Data="M 12.5,1 L 12.5,6.5 L 18,6.5"
-                                                                      Stroke="{StaticResource PdfBadgeAccent}" StrokeThickness="1.35"
-                                                                      StrokeLineJoin="Round" />
-                                                                <Border Height="9" CornerRadius="2" Margin="0,0,0,3" Padding="2,0"
-                                                                        Background="{StaticResource PdfBadgeAccent}"
-                                                                        HorizontalAlignment="Center" VerticalAlignment="Bottom">
-                                                                    <TextBlock Text="PDF" FontFamily="Segoe UI" FontSize="6.5" FontWeight="Bold"
-                                                                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                                </Border>
-                                                            </Grid>
-                                                        </Border>
+                                                        <!-- Segoe Fluent PDF icon -->
+                                                        <TextBlock Text="&#xEA90;" FontFamily="{StaticResource IconFont}" FontSize="26"
+                                                                   Margin="2,0,14,0" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource PdfFileBrush}" />
 
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
                                                             <TextBlock Text="{Binding FileName}" FontSize="14" FontWeight="SemiBold"
