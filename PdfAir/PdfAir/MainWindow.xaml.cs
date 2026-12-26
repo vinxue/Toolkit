@@ -338,6 +338,11 @@ public partial class MainWindow : Window
         }
         bool wasActive = old == _active;
         var pane = CreatePane(document);
+        var oldView = old.View;
+        pane.View.Load(document, oldView.CurrentPage, oldView.ZoomMode, oldView.Zoom,
+            oldView.IsTwoPage, oldView.IsCoverPage, oldView.IsContinuous);
+        if (oldView.Rotation != 0) pane.Rotate(oldView.Rotation);
+        pane.IsHandTool = oldView.IsHandTool;
         PaneHost.Children.Add(pane);
         old.PropertyChanged -= OnPanePropertyChanged;
         old.ReloadRequested -= OnPaneReloadRequested;
@@ -912,14 +917,6 @@ public partial class MainWindow : Window
     private void OnFitClick(object sender, RoutedEventArgs e) =>
         _active?.SetZoomMode(_active.ZoomMode == ZoomMode.FitWidth ? ZoomMode.FitPage : ZoomMode.FitWidth);
 
-    private void OnThemeClick(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is not string theme) return;
-        AppSettings.Current.Theme = theme;
-        App.ApplyTheme(theme);
-        AppSettings.Save();
-    }
-
     private void OnPageBoxKeyDown(object sender, KeyEventArgs e)
     {
         if (_active == null) return;
@@ -1009,7 +1006,6 @@ public partial class MainWindow : Window
     {
         if (_active == null) return;
         _active.IsTwoPage = twoPage;
-        AppSettings.Current.TwoPage = twoPage;
     }
 
     private void OnCoverPageClick(object sender, RoutedEventArgs e) => SetCoverPage(CoverPageMenuItem.IsChecked);
@@ -1018,7 +1014,6 @@ public partial class MainWindow : Window
     {
         if (_active == null) return;
         _active.IsCoverPage = cover;
-        AppSettings.Current.CoverPage = cover;
     }
 
     private void OnContinuousClick(object sender, RoutedEventArgs e) => SetContinuous(ContinuousMenuItem.IsChecked);
@@ -1027,7 +1022,6 @@ public partial class MainWindow : Window
     {
         if (_active == null) return;
         _active.IsContinuous = continuous;
-        AppSettings.Current.Continuous = continuous;
     }
 
     private void OnHandToolButtonClick(object sender, RoutedEventArgs e)
@@ -1105,14 +1099,7 @@ public partial class MainWindow : Window
     private void OnMenuClick(object sender, RoutedEventArgs e)
     {
         PrintMenuItem.IsEnabled = _active != null;
-        CloseTabMenuItem.IsEnabled = _active != null;
-        ShowInFolderMenuItem.IsEnabled = _active != null;
         PropertiesMenuItem.IsEnabled = _active != null;
-        ReloadMenuItem.IsEnabled = _active != null;
-        string theme = AppSettings.Current.Theme;
-        ThemeSystemMenuItem.IsChecked = theme is not ("Light" or "Dark");
-        ThemeLightMenuItem.IsChecked = theme == "Light";
-        ThemeDarkMenuItem.IsChecked = theme == "Dark";
         RecentMenuItem.Items.Clear();
         foreach (var entry in AppSettings.Current.RecentFiles)
         {
@@ -1145,11 +1132,6 @@ public partial class MainWindow : Window
         if ((sender as FrameworkElement)?.Tag is string file) OpenFile(file);
     }
 
-    private void OnCloseActiveTabClick(object sender, RoutedEventArgs e)
-    {
-        if (_active != null) CloseTab(_active);
-    }
-
     private void OnPropertiesClick(object sender, RoutedEventArgs e) => ShowProperties();
 
     private async void ShowProperties()
@@ -1164,20 +1146,27 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnShowInFolderClick(object sender, RoutedEventArgs e)
-    {
-        if (_active != null) ShowInFolder(_active.FilePath);
-    }
-
-    private void OnReloadClick(object sender, RoutedEventArgs e)
-    {
-        if (_active != null) ReloadPane(_active);
-    }
-
     private static void ShowInFolder(string path)
     {
         if (!File.Exists(path)) return;
         Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { "/select,", path } });
+    }
+
+    private void OnPreferencesClick(object sender, RoutedEventArgs e) => ShowPreferences();
+
+    private void ShowPreferences() => PreferencesDialog.Show(this, _active == null ? null : ApplyPageDisplaySettings);
+
+    private void ApplyPageDisplaySettings()
+    {
+        if (_active == null) return;
+        var s = AppSettings.Current;
+        _active.IsTwoPage = s.TwoPage;
+        _active.IsCoverPage = s.CoverPage;
+        _active.IsContinuous = s.Continuous;
+        var zoom = s.GetDefaultZoom();
+        var mode = Enum.Parse<ZoomMode>(zoom.ZoomMode);
+        if (mode == ZoomMode.Custom) _active.SetZoom(zoom.Zoom);
+        else _active.SetZoomMode(mode);
     }
 
     private void OnAboutClick(object sender, RoutedEventArgs e) => AboutDialog.Show(this);
@@ -1218,6 +1207,7 @@ public partial class MainWindow : Window
         bool handled = true;
 
         if (ctrl && key == Key.O) ShowOpenDialog();
+        else if (ctrl && !shift && (key == Key.K || key == Key.OemComma)) ShowPreferences();
         else if (ctrl && shift && key == Key.T) _ = ReopenClosedTabAsync();
         else if (ctrl && (key == Key.W || key == Key.F4) && pane != null) CloseTab(pane);
         else if (ctrl && key == Key.Tab) CycleTab(shift ? -1 : 1);

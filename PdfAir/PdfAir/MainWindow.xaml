@@ -111,21 +111,14 @@
                     <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14">
                         <MenuItem Header="Open…" InputGestureText="Ctrl+O" Click="OnOpenClick" />
                         <MenuItem x:Name="RecentMenuItem" Header="Recent files" />
-                        <MenuItem x:Name="ReloadMenuItem" Header="Reload" InputGestureText="F5" Click="OnReloadClick" />
+                        <MenuItem Header="Reopen closed tab" InputGestureText="Ctrl+Shift+T" Command="{StaticResource ReopenClosedTabCommand}" />
                         <Separator />
                         <MenuItem x:Name="PrintMenuItem" Header="Print…" InputGestureText="Ctrl+P" Click="OnPrintClick" />
-                        <MenuItem x:Name="CloseTabMenuItem" Header="Close tab" InputGestureText="Ctrl+W" Click="OnCloseActiveTabClick" />
-                        <MenuItem Header="Reopen closed tab" InputGestureText="Ctrl+Shift+T" Command="{StaticResource ReopenClosedTabCommand}" />
-                        <MenuItem x:Name="ShowInFolderMenuItem" Header="Show in folder" Click="OnShowInFolderClick" />
                         <MenuItem x:Name="PropertiesMenuItem" Header="Document properties…" InputGestureText="Ctrl+D" Click="OnPropertiesClick" />
                         <Separator />
-                        <MenuItem Header="Theme">
-                            <MenuItem x:Name="ThemeSystemMenuItem" Header="Use system setting" Tag="System" IsCheckable="True" Click="OnThemeClick" />
-                            <MenuItem x:Name="ThemeLightMenuItem" Header="Light" Tag="Light" IsCheckable="True" Click="OnThemeClick" />
-                            <MenuItem x:Name="ThemeDarkMenuItem" Header="Dark" Tag="Dark" IsCheckable="True" Click="OnThemeClick" />
-                        </MenuItem>
-                        <Separator />
+                        <MenuItem Header="Preferences…" InputGestureText="Ctrl+K" Click="OnPreferencesClick" />
                         <MenuItem Header="About PDF Air" Click="OnAboutClick" />
+                        <Separator />
                         <MenuItem Header="Exit" InputGestureText="Alt+F4" Click="OnExitClick" />
                     </ContextMenu>
                 </Button.ContextMenu>
@@ -159,7 +152,7 @@
                                     <MenuItem Header="Reopen closed tab" InputGestureText="Ctrl+Shift+T" Command="{StaticResource ReopenClosedTabCommand}" />
                                     <Separator />
                                     <MenuItem Header="Reload" InputGestureText="F5" Click="OnTabMenuReload" />
-                                    <MenuItem Header="Show in folder" Click="OnTabMenuShowInFolder" />
+                                    <MenuItem Header="Reveal in Explorer" Click="OnTabMenuShowInFolder" />
                                     <MenuItem Header="Copy file path" Click="OnTabMenuCopyPath" />
                                 </ContextMenu>
                             </Grid.ContextMenu>
@@ -388,7 +381,7 @@
                                                 <Grid.ContextMenu>
                                                     <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14">
                                                         <MenuItem Header="Open" Tag="{Binding FilePath}" Click="OnRecentClick" />
-                                                        <MenuItem Header="Show in folder" Tag="{Binding FilePath}" Click="OnRecentShowInFolderClick" />
+                                                        <MenuItem Header="Reveal in Explorer" Tag="{Binding FilePath}" Click="OnRecentShowInFolderClick" />
                                                         <MenuItem Header="Copy file path" Tag="{Binding FilePath}" Click="OnRecentCopyPathClick" />
                                                         <Separator />
                                                         <MenuItem Header="Remove from recent" Tag="{Binding FilePath}" Click="OnRemoveRecentClick" />
@@ -444,7 +437,7 @@
                                                             VerticalAlignment="Center" Margin="2,0,6,0" Opacity="0">
                                                     <Button Style="{StaticResource IconButton}" Content="&#xE838;" FontSize="14"
                                                             MinWidth="30" Height="30" Padding="0"
-                                                            Tag="{Binding FilePath}" ToolTip="Show in folder"
+                                                            Tag="{Binding FilePath}" ToolTip="Reveal in Explorer"
                                                             Click="OnRecentShowInFolderClick" />
                                                     <Button Style="{StaticResource IconButton}" Content="&#xE711;" FontSize="12"
                                                             MinWidth="30" Height="30" Padding="0"

@@ -7,7 +7,9 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using PdfAir.Controls;
 using PdfAir.Core;
 using PdfAir.Core.Pdfium;
@@ -88,6 +90,8 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     private bool _closed;
     private List<OutlineNode>? _outline;
     private PdfLink? _contextLink;
+    private PdfImageInfo? _contextImage;
+    private int _contextMenuVersion;
     private FileSystemWatcher? _watcher;
 
     /// <summary>Raised when the user asks to reload the file from disk.</summary>
@@ -97,11 +101,15 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
     {
         _document = document;
         InitializeComponent();
+        View.ImageOperationFailed += OnImageOperationFailed;
 
         var settings = AppSettings.Current;
         var state = settings.GetFileState(document.FilePath);
-        var zoomMode = Enum.TryParse<ZoomMode>(state?.ZoomMode, out var mode) ? mode : ZoomMode.FitWidth;
-        View.Load(document, state?.Page ?? 0, zoomMode, state?.Zoom ?? 1, settings.TwoPage, settings.CoverPage, settings.Continuous);
+        var defaultZoom = settings.GetDefaultZoom();
+        var zoomMode = Enum.TryParse<ZoomMode>(state == null ? defaultZoom.ZoomMode : state.ZoomMode, out var mode)
+            ? mode : ZoomMode.FitWidth;
+        double zoom = state?.Zoom ?? defaultZoom.Zoom;
+        View.Load(document, state?.Page ?? 0, zoomMode, zoom, settings.TwoPage, settings.CoverPage, settings.Continuous);
 
         View.CurrentPageChanged += (_, _) => OnCurrentPageChanged();
         View.ZoomChanged += (_, _) => Notify(nameof(ZoomPercent));
@@ -379,18 +387,61 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
         if (_thumbnails.Length > 0 && _thumbnailRotation != View.Rotation) BuildThumbnails();
     }
 
-    private void OnViewContextMenuOpening(object sender, ContextMenuEventArgs e)
+    private async void OnViewContextMenuOpening(object sender, ContextMenuEventArgs e) =>
+        await UpdateContextMenu(e.CursorLeft < 0 ? null : Mouse.GetPosition(View));
+
+    private void OnViewContextMenuClosed(object sender, RoutedEventArgs e)
     {
-        _contextLink = View.LinkAtPoint(Mouse.GetPosition(View));
+        _contextMenuVersion++;
+        View.CancelPendingSelection();
+    }
+
+    private async Task UpdateContextMenu(Point? point)
+    {
+        int version = ++_contextMenuVersion;
+        View.CancelPendingSelection();
+        _contextLink = point is { } position ? View.LinkAtPoint(position) : null;
         var linkVisibility = _contextLink != null ? Visibility.Visible : Visibility.Collapsed;
         OpenLinkMenuItem.Visibility = linkVisibility;
         CopyLinkMenuItem.Visibility = _contextLink?.Uri != null ? Visibility.Visible : Visibility.Collapsed;
         LinkSeparator.Visibility = linkVisibility;
-        CopyMenuItem.IsEnabled = View.HasSelection;
-        FindSelectionMenuItem.Visibility = View.HasSelection ? Visibility.Visible : Visibility.Collapsed;
+
+        _contextImage = null;
+        bool keepTextSelection = View.HasTextSelection &&
+            (point == null || View.IsPointInTextSelection(point.Value));
+        CopyMenuItem.Header = "Copy";
+        CopyMenuItem.IsEnabled = keepTextSelection;
+        SaveImageMenuItem.Visibility = Visibility.Collapsed;
+        FindSelectionMenuItem.Visibility = keepTextSelection ? Visibility.Visible : Visibility.Collapsed;
         BackMenuItem.IsEnabled = View.CanGoBack;
         ForwardMenuItem.IsEnabled = View.CanGoForward;
         HandToolMenuItem.IsChecked = View.IsHandTool;
+        if (!keepTextSelection)
+        {
+            var hitImage = point is { } imagePoint ? await View.ImageAtPointAsync(imagePoint) : null;
+            if (_closed || version != _contextMenuVersion) return;
+            if (hitImage != null)
+            {
+                View.SelectImage(hitImage);
+                _contextImage = hitImage;
+            }
+            else if (point == null && View.SelectedImage is { } selected)
+            {
+                _contextImage = selected;
+            }
+        }
+
+        bool hasImage = _contextImage != null;
+        CopyMenuItem.Header = hasImage ? "Copy image" : "Copy";
+        CopyMenuItem.IsEnabled = View.HasTextSelection || hasImage;
+        SaveImageMenuItem.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+        FindSelectionMenuItem.Visibility = View.HasTextSelection ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnImageOperationFailed(string message)
+    {
+        if (!_closed && Window.GetWindow(this) is { } owner)
+            MessageDialog.Show(owner, message, "Image operation failed", MessageBoxImage.Error);
     }
 
     private void OnOpenLinkClick(object sender, RoutedEventArgs e)
@@ -415,7 +466,78 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
         catch (ObjectDisposedException) { }
     }
 
-    private void OnCopyClick(object sender, RoutedEventArgs e) => View.CopySelection();
+    private void OnCopyClick(object sender, RoutedEventArgs e)
+    {
+        if (!View.HasTextSelection && _contextImage is { } image) View.CopyImage(image);
+        else View.CopySelection();
+    }
+
+    private async void OnSaveImageClick(object sender, RoutedEventArgs e)
+    {
+        if ((_contextImage ?? View.SelectedImage) is not { } image) return;
+        var bitmap = await View.GetImageBitmapAsync(image);
+        if (_closed || bitmap == null || Window.GetWindow(this) is not { } owner) return;
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save image as",
+            Filter = "PNG Image (*.png)|*.png|JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg|BMP Image (*.bmp)|*.bmp",
+            FileName = $"image-page{image.Page + 1}.png",
+            DefaultExt = ".png",
+        };
+        if (dialog.ShowDialog(owner) != true) return;
+
+        try
+        {
+            var encoder = CreateImageEncoder(bitmap, dialog.FileName);
+            using var stream = File.Create(dialog.FileName);
+            encoder.Save(stream);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageDialog.Show(owner, ex.Message, "Could not save image", MessageBoxImage.Error);
+        }
+    }
+
+    private static BitmapEncoder CreateImageEncoder(BitmapSource bitmap, string fileName)
+    {
+        BitmapEncoder encoder = Path.GetExtension(fileName).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => new JpegBitmapEncoder { QualityLevel = 92 },
+            ".bmp" => new BmpBitmapEncoder(),
+            _ => new PngBitmapEncoder(),
+        };
+        var source = encoder is PngBitmapEncoder ? bitmap : CompositeOnWhite(bitmap);
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        return encoder;
+    }
+
+    private static BitmapSource CompositeOnWhite(BitmapSource bitmap)
+    {
+        var source = bitmap.Format == PixelFormats.Bgra32
+            ? bitmap : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+        int width = source.PixelWidth, height = source.PixelHeight;
+        int stride = checked(width * 3);
+        var pixels = new byte[checked(stride * height)];
+        var row = new byte[checked(width * 4)];
+        for (int rowIndex = 0; rowIndex < height; rowIndex++)
+        {
+            source.CopyPixels(new Int32Rect(0, rowIndex, width, 1), row, row.Length, 0);
+            int output = rowIndex * stride;
+            for (int column = 0; column < width; column++)
+            {
+                int input = column * 4;
+                int alpha = row[input + 3];
+                int white = 255 * (255 - alpha);
+                for (int channel = 0; channel < 3; channel++)
+                    pixels[output++] = (byte)((row[input + channel] * alpha + white + 127) / 255);
+            }
+        }
+        var result = BitmapSource.Create(width, height, bitmap.DpiX, bitmap.DpiY, PixelFormats.Bgr24, null, pixels, stride);
+        result.Freeze();
+        return result;
+    }
+
     private void OnSelectAllClick(object sender, RoutedEventArgs e) => View.SelectAll();
     private void OnBackClick(object sender, RoutedEventArgs e) => View.GoBack();
     private void OnForwardClick(object sender, RoutedEventArgs e) => View.GoForward();

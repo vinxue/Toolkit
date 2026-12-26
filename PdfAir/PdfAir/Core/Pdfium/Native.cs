@@ -27,6 +27,17 @@ internal struct FS_RECTF
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct FS_MATRIX
+{
+    public float A;
+    public float B;
+    public float C;
+    public float D;
+    public float E;
+    public float F;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct IFSDK_PAUSE
 {
     public int Version;
@@ -41,6 +52,9 @@ internal static unsafe class Native
     public const int FPDF_ANNOT = 0x01;
     public const int FPDF_PRINTING = 0x800;
     public const int FPDFBitmap_BGRx = 3;
+    public const int FPDFBitmap_BGRA = 4;
+    public const int FPDF_PAGEOBJ_IMAGE = 3;
+    public const int FPDF_PAGEOBJ_FORM = 5;
     public const int FPDF_RENDER_READY = 0;
     public const int FPDF_RENDER_TOBECONTINUED = 1;
     public const int FPDF_RENDER_DONE = 2;
@@ -64,6 +78,9 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern int FPDF_GetPageSizeByIndexF(IntPtr document, int index, FS_SIZEF* size);
     [DllImport(Lib)] public static extern IntPtr FPDF_LoadPage(IntPtr document, int index);
     [DllImport(Lib)] public static extern void FPDF_ClosePage(IntPtr page);
+    [DllImport(Lib)] public static extern int FPDF_GetPageBoundingBox(IntPtr page, FS_RECTF* bounds);
+    [DllImport(Lib)] public static extern int FPDFPage_GetRotation(IntPtr page);
+    [DllImport(Lib)] public static extern void FPDF_RenderPageBitmapWithMatrix(IntPtr bitmap, IntPtr page, FS_MATRIX* matrix, FS_RECTF* clipping, int flags);
     [DllImport(Lib)] public static extern void FPDF_RenderPageBitmap(IntPtr bitmap, IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
     [DllImport(Lib)] public static extern int FPDF_RenderPageBitmap_Start(IntPtr bitmap, IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags, IFSDK_PAUSE* pause);
     [DllImport(Lib)] public static extern int FPDF_RenderPage_Continue(IntPtr page, IFSDK_PAUSE* pause);
@@ -72,7 +89,20 @@ internal static unsafe class Native
 
     [DllImport(Lib)] public static extern IntPtr FPDFBitmap_CreateEx(int width, int height, int format, void* firstScan, int stride);
     [DllImport(Lib)] public static extern int FPDFBitmap_FillRect(IntPtr bitmap, int left, int top, int width, int height, uint color);
+    [DllImport(Lib)] public static extern int FPDFBitmap_GetStride(IntPtr bitmap);
+    [DllImport(Lib)] public static extern void* FPDFBitmap_GetBuffer(IntPtr bitmap);
     [DllImport(Lib)] public static extern void FPDFBitmap_Destroy(IntPtr bitmap);
+
+    [DllImport(Lib)] public static extern int FPDFPage_CountObjects(IntPtr page);
+    [DllImport(Lib)] public static extern IntPtr FPDFPage_GetObject(IntPtr page, int index);
+    [DllImport(Lib)] public static extern int FPDFPageObj_GetType(IntPtr pageObject);
+    [DllImport(Lib)] public static extern int FPDFPageObj_GetIsActive(IntPtr pageObject, int* active);
+    [DllImport(Lib)] public static extern int FPDFPageObj_SetIsActive(IntPtr pageObject, int active);
+    [DllImport(Lib)] public static extern int FPDFPageObj_GetBounds(IntPtr pageObject, float* left, float* bottom, float* right, float* top);
+    [DllImport(Lib)] public static extern int FPDFPageObj_GetMatrix(IntPtr pageObject, FS_MATRIX* matrix);
+    [DllImport(Lib)] public static extern int FPDFFormObj_CountObjects(IntPtr formObject);
+    [DllImport(Lib)] public static extern IntPtr FPDFFormObj_GetObject(IntPtr formObject, uint index);
+    [DllImport(Lib)] public static extern int FPDFImageObj_GetImagePixelSize(IntPtr imageObject, uint* width, uint* height);
 
     [DllImport(Lib)] public static extern IntPtr FPDFText_LoadPage(IntPtr page);
     [DllImport(Lib)] public static extern void FPDFText_ClosePage(IntPtr textPage);

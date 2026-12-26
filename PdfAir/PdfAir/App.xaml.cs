@@ -13,6 +13,17 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args.Any(a => string.Equals(a, "--register", StringComparison.OrdinalIgnoreCase)))
+        {
+            Shutdown(FileAssociation.Register() ? 0 : 1);
+            return;
+        }
+        if (e.Args.Any(a => string.Equals(a, "--unregister", StringComparison.OrdinalIgnoreCase)))
+        {
+            Shutdown(FileAssociation.Unregister() ? 0 : 1);
+            return;
+        }
+
         var files = e.Args
             .Where(a => !a.StartsWith('-') && !a.StartsWith('/'))
             .Select(TryGetFullPath)

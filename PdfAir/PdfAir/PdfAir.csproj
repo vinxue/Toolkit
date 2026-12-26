@@ -17,8 +17,8 @@
     <Copyright>Copyright © 2026 Gavin Xue</Copyright>
     <AssemblyTitle>PDF Air</AssemblyTitle>
     <Product>PDF Air</Product>
-    <Version>1.0.0.1</Version>
-    <FileVersion>1.0.0.1</FileVersion>
+    <Version>1.0.0.2</Version>
+    <FileVersion>1.0.0.2</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>

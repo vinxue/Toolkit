@@ -35,8 +35,17 @@ public sealed class AppSettings
     public string Theme { get; set; } = "System";
     public bool CoverPage { get; set; }
     public bool Continuous { get; set; } = true;
+    public string DefaultZoom { get; set; } = "FitWidth";
+    public bool HandToolSelectsText { get; set; }
 
     public static AppSettings Current { get; private set; } = new();
+
+    public (string ZoomMode, double Zoom) GetDefaultZoom() => DefaultZoom switch
+    {
+        "ActualSize" => ("Custom", 1),
+        "FitPage" => ("FitPage", 1),
+        _ => ("FitWidth", 1),
+    };
 
     public static void Load() => LoadFrom(FilePath);
 
@@ -79,7 +88,13 @@ public sealed class AppSettings
         }
         else
         {
-            entry = new RecentFileEntry { Path = path };
+            var zoom = GetDefaultZoom();
+            entry = new RecentFileEntry
+            {
+                Path = path,
+                ZoomMode = zoom.ZoomMode,
+                Zoom = zoom.Zoom,
+            };
         }
         entry.LastOpened = DateTime.UtcNow;
         RecentFiles.Insert(0, entry);
