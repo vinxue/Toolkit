@@ -28,7 +28,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private const double PageGap = 12;
     private const double OuterMargin = 16;
     private const double LineStep = 48;
-    private const double MinThumbLength = 48;
+    private const double MinThumbLength = 30;
     // Pages up to ~3.2 MP (including FitPage on 4K) render directly in one crisp pass;
     // larger surfaces use exact-sized frozen 768x768 BitmapSource tiles (no PushClip, static GPU textures).
     private const long DirectRenderPixelLimit = 3_200_000;
@@ -46,6 +46,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private static readonly Brush HitBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x60, 0xFF, 0xD0, 0x00)));
     private static readonly Brush CurrentHitBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x90, 0xFF, 0x80, 0x00)));
     private static readonly Brush SelectionBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x78, 0xD4)));
+    private static readonly Pen SelectionBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(0xCC, 0x00, 0x78, 0xD4))), 1.5));
 
     private readonly record struct RenderKey(int Width, int Height, int Rotation);
     private readonly record struct TileId(int Page, RenderKey Key, int TileX, int TileY);
@@ -152,10 +153,15 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
 
     private readonly Dictionary<int, PdfLink[]> _links = [];
     private readonly HashSet<int> _linksRequested = [];
+    private readonly Dictionary<int, PdfImageInfo[]> _pageImages = [];
+    private readonly Dictionary<int, Task<PdfImageInfo[]>> _pageImageRequests = [];
+    private readonly Dictionary<PdfImageInfo, Task<PdfImageInfo?>> _imageVisibilityRequests = [];
     private readonly HashSet<int> _textLayoutsRequested = [];
 
     private TextPos? _selAnchor;
     private TextPos? _selActive;
+    private PdfImageInfo? _selectedImage;
+    private Point? _pendingImageClick;
     private Dictionary<int, Rect[]> _selRects = [];
     private readonly HashSet<int> _selRequested = [];
     private int _selVersion;
@@ -279,6 +285,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     public event EventHandler? SearchChanged;
     public event EventHandler? HistoryChanged;
     public event EventHandler? Scrolled;
+    public event Action<string>? ImageOperationFailed;
 
     public static readonly DependencyProperty IsNavigationLoadingProperty = DependencyProperty.Register(
         nameof(IsNavigationLoading), typeof(bool), typeof(DocumentView), new PropertyMetadata(false));
@@ -300,7 +307,10 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     public int Rotation => _rotation;
     public bool CanGoBack => _history.Count > 0;
     public bool CanGoForward => _forward.Count > 0;
-    public bool HasSelection => _selAnchor != null && _selActive != null;
+    public bool HasTextSelection => _selAnchor != null && _selActive != null;
+    public bool HasImageSelection => _selectedImage != null;
+    public bool HasSelection => HasTextSelection || HasImageSelection;
+    public PdfImageInfo? SelectedImage => _selectedImage;
     public int SearchMatchCount => _hits.Count;
     public int SearchCurrentIndex => _currentHit;
     public bool IsSearching { get; private set; }
@@ -419,8 +429,13 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         _failedTiles.Clear();
         _links.Clear();
         _linksRequested.Clear();
+        _pageImages.Clear();
+        _pageImageRequests.Clear();
+        _imageVisibilityRequests.Clear();
         _textLayoutsRequested.Clear();
         _selAnchor = _selActive = null;
+        _selectedImage = null;
+        _pendingImageClick = null;
         _selRects = [];
         _selRequested.Clear();
         _history.Clear();
@@ -1390,6 +1405,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
             {
                 EnsureTextLayout(doc, page);
                 EnsureLinks(doc, page, visibleSet);
+                EnsurePageImages(doc, page, visibleSet);
             }
 
             foreach (var item in prefetchQueue)
@@ -1575,6 +1591,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private void ReleaseCache()
     {
         CancelNavigation();
+        InvalidateSelectionQueries();
         _renderDeferred = false;
         _debounceDetailNeeded = false;
         _idlePrefetchDelay.Stop();
@@ -1588,6 +1605,9 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         _textLayoutsRequested.Clear();
         _links.Clear();
         _linksRequested.Clear();
+        _pageImages.Clear();
+        _pageImageRequests.Clear();
+        _imageVisibilityRequests.Clear();
         _doc?.TrimCache();
         if (_images.Count == 0 && _tiles.Count == 0) return;
         _images.Clear();
@@ -1709,7 +1729,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
             return;
         }
         if (_doc == null || _spreads.Count == 0) return;
-        if (_hitsByPage.Count == 0 && _selRects.Count == 0) return;
+        if (_hitsByPage.Count == 0 && _selRects.Count == 0 && _selectedImage == null) return;
 
         var dpi = VisualTreeHelper.GetDpi(this);
         var current = _currentHit >= 0 && _currentHit < _hits.Count ? _hits[_currentHit] : null;
@@ -1717,7 +1737,8 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         {
             bool hasHits = _hitsByPage.TryGetValue(page, out var hits) && hits.Count > 0;
             bool hasSel = _selRects.TryGetValue(page, out var selection) && selection.Length > 0;
-            if (!hasHits && !hasSel) continue;
+            bool hasImageSel = _selectedImage is { } selImage && selImage.Page == page;
+            if (!hasHits && !hasSel && !hasImageSel) continue;
 
             var rect = DrawRect(page, dpi);
             if (rect.IsEmpty) continue;
@@ -1729,6 +1750,10 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
                     var brush = ReferenceEquals(hit, current) ? CurrentHitBrush : HitBrush;
                     foreach (var r in hit.Rects) dc.DrawRectangle(brush, null, MapRect(rect, r));
                 }
+            }
+            if (hasImageSel)
+            {
+                dc.DrawRectangle(SelectionBrush, SelectionBorderPen, MapRect(rect, _selectedImage!.Rect));
             }
             if (hasSel)
             {
@@ -1886,6 +1911,156 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private PdfLink? LinkAt(int page, Point norm) =>
         _links.TryGetValue(page, out var links) ? links.FirstOrDefault(l => l.Rects.Any(r => r.Contains(norm))) : null;
 
+    private async void EnsurePageImages(PdfDocument doc, int page, HashSet<int>? visibleSet = null)
+    {
+        if (_pageImages.ContainsKey(page) || _pageImageRequests.ContainsKey(page)) return;
+        try { await GetPageImagesAsync(doc, page, visibleSet); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
+    }
+
+    private async Task<PdfImageInfo[]> GetPageImagesAsync(PdfDocument doc, int page, HashSet<int>? visibleSet = null)
+    {
+        if (_pageImages.TryGetValue(page, out var cached)) return cached;
+        if (!_pageImageRequests.TryGetValue(page, out var request))
+        {
+            request = doc.GetImagesAsync(page);
+            _pageImageRequests[page] = request;
+        }
+        try
+        {
+            var images = await request;
+            if (doc != _doc) return [];
+            if (_pageImages.Count >= MaxLinksCachePages)
+            {
+                var keep = visibleSet ?? new HashSet<int>(VisiblePages());
+                foreach (int stalePage in _pageImages.Keys.Where(p => !keep.Contains(p)).Take(16).ToList())
+                {
+                    _pageImages.Remove(stalePage);
+                    foreach (var stale in _imageVisibilityRequests.Keys.Where(image => image.Page == stalePage).ToList())
+                        _imageVisibilityRequests.Remove(stale);
+                }
+            }
+            _pageImages[page] = images;
+            return images;
+        }
+        finally
+        {
+            if (_pageImageRequests.TryGetValue(page, out var current) && current == request)
+                _pageImageRequests.Remove(page);
+        }
+    }
+
+    private PdfImageInfo? ImageAt(int page, Point norm)
+    {
+        if (!_pageImages.TryGetValue(page, out var images))
+        {
+            if (_doc != null) EnsurePageImages(_doc, page);
+            return null;
+        }
+        for (int i = images.Length - 1; i >= 0; i--)
+        {
+            var image = images[i];
+            if (!image.IsVisibilityResolved && _imageVisibilityRequests.TryGetValue(image, out var request) && request.IsCompletedSuccessfully)
+                image = request.Result;
+            if (image?.Contains(norm) == true) return image;
+        }
+        return null;
+    }
+
+    /// <summary>The embedded raster image under a point in this control's coordinates, if any.</summary>
+    public PdfImageInfo? ImageAtPoint(Point viewPoint) =>
+        _navigationCompletion == null && TryHitPage(viewPoint, out int page, out var norm) ? ImageAt(page, norm) : null;
+
+    public async Task<PdfImageInfo?> ImageAtPointAsync(Point viewPoint)
+    {
+        if (_doc is not { } doc || _navigationCompletion != null || !TryHitPage(viewPoint, out int page, out var norm)) return null;
+        int session = _selSession;
+        try
+        {
+            var images = await GetPageImagesAsync(doc, page);
+            if (doc != _doc || session != _selSession) return null;
+            for (int index = images.Length - 1; index >= 0; index--)
+            {
+                var candidate = images[index];
+                if (!candidate.Rect.Contains(norm)) continue;
+                PdfImageInfo? visible = candidate;
+                if (!candidate.IsVisibilityResolved)
+                {
+                    if (!_imageVisibilityRequests.TryGetValue(candidate, out var request))
+                    {
+                        request = doc.GetVisibleImageAsync(candidate);
+                        _imageVisibilityRequests[candidate] = request;
+                    }
+                    try { visible = await request; }
+                    catch
+                    {
+                        if (_imageVisibilityRequests.TryGetValue(candidate, out var current) && current == request)
+                            _imageVisibilityRequests.Remove(candidate);
+                        throw;
+                    }
+                }
+                if (doc != _doc || session != _selSession) return null;
+                if (visible?.Contains(norm) == true) return visible;
+            }
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (doc == _doc && session == _selSession) ImageOperationFailed?.Invoke(ex.Message);
+        }
+        return null;
+    }
+
+    public bool IsPointInTextSelection(Point viewPoint) =>
+        HasTextSelection && _navigationCompletion == null &&
+        TryHitPage(viewPoint, out int page, out var norm) &&
+        _selRects.TryGetValue(page, out var rects) && rects.Any(rect => rect.Contains(norm));
+
+    public void SelectImage(PdfImageInfo image)
+    {
+        if (!image.IsVisibilityResolved)
+            throw new ArgumentException("Image visibility must be verified before selecting it.", nameof(image));
+        InvalidateSelectionQueries();
+        _selVersion++;
+        bool changed = _selAnchor != null || _selActive != null || !ReferenceEquals(_selectedImage, image);
+        _selAnchor = _selActive = null;
+        _selRects = [];
+        _selRequested.Clear();
+        _selectedImage = image;
+        if (changed) InvalidateOverlay();
+    }
+
+    public async Task<BitmapSource?> GetImageBitmapAsync(PdfImageInfo image)
+    {
+        if (_doc is not { } doc) return null;
+        try
+        {
+            var bitmap = await doc.GetImageBitmapAsync(image);
+            return doc == _doc ? bitmap : null;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (doc == _doc) ImageOperationFailed?.Invoke(ex.Message);
+            return null;
+        }
+    }
+
+    public async void CopyImage(PdfImageInfo image)
+    {
+        var doc = _doc;
+        var bitmap = await GetImageBitmapAsync(image);
+        if (bitmap == null || doc != _doc) return;
+        try { Clipboard.SetImage(bitmap); }
+        catch (System.Runtime.InteropServices.ExternalException ex)
+        {
+            ImageOperationFailed?.Invoke("The image could not be copied to the clipboard. " + ex.Message);
+        }
+    }
+
     /// <summary>The link under a point in this control's coordinates, if any.</summary>
     public PdfLink? LinkAtPoint(Point viewPoint) =>
         _navigationCompletion == null && TryHitPage(viewPoint, out int page, out var norm) ? LinkAt(page, norm) : null;
@@ -1931,8 +2106,11 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
+    internal void CancelPendingSelection() => InvalidateSelectionQueries();
+
     private void OnSelectionChanged()
     {
+        _selectedImage = null;
         _selVersion++;
         _selRects = [];
         _selRequested.Clear();
@@ -1980,8 +2158,9 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     public void ClearSelection()
     {
         InvalidateSelectionQueries();
-        if (_selAnchor == null && _selActive == null) return;
+        if (_selAnchor == null && _selActive == null && _selectedImage == null) return;
         _selAnchor = _selActive = null;
+        _selectedImage = null;
         OnSelectionChanged();
     }
 
@@ -1989,6 +2168,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     {
         if (PageCount == 0) return;
         InvalidateSelectionQueries();
+        _selectedImage = null;
         _selAnchor = new TextPos(0, 0);
         _selActive = new TextPos(PageCount - 1, int.MaxValue);
         OnSelectionChanged();
@@ -1996,6 +2176,11 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
 
     public async void CopySelection()
     {
+        if (_selectedImage is { } image)
+        {
+            CopyImage(image);
+            return;
+        }
         var text = await GetSelectedTextAsync();
         if (string.IsNullOrEmpty(text)) return;
         try { Clipboard.SetText(text); }
@@ -2383,6 +2568,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         var point = e.GetPosition(this);
         _downPoint = point;
         _dragMoved = false;
+        _pendingImageClick = null;
         e.Handled = true;
 
         if (_spaceHeld)
@@ -2399,18 +2585,20 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
             CaptureMouse();
             return;
         }
+        bool overText = false;
+        if (hitPage && (!_handTool || AppSettings.Current.HandToolSelectsText))
+        {
+            if (_doc.TryGetTextLayout(page, out var layout))
+                overText = layout.HitTestChar(norm, nearest: false) >= 0;
+            else
+                EnsureTextLayout(_doc, page);
+        }
         if (_handTool)
         {
-            bool overText = false;
-            if (hitPage)
-            {
-                if (_doc.TryGetTextLayout(page, out var layout))
-                    overText = layout.HitTestChar(norm, nearest: false) >= 0;
-                else
-                    EnsureTextLayout(_doc, page);
-            }
             if (!overText)
             {
+                if (AppSettings.Current.HandToolSelectsText && hitPage && e.ClickCount == 1)
+                    _pendingImageClick = point;
                 BeginPan(point, clearSelectionOnClick: true);
                 return;
             }
@@ -2421,6 +2609,8 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
             ClearSelection();
             return;
         }
+        if (e.ClickCount == 1 && !overText)
+            _pendingImageClick = point;
         if (e.ClickCount == 2)
         {
             SelectWordAt(page, norm);
@@ -2499,15 +2689,17 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         EndDrag(e.GetPosition(this));
     }
 
-    private void EndDrag(Point point)
+    private async void EndDrag(Point point)
     {
         var drag = _drag;
         var link = _pressedLink;
+        var pendingImage = _pendingImageClick;
         bool moved = _dragMoved || (point - _downPoint).Length > 4;
         bool clearSelection = drag == DragMode.Pan && _clearSelectionOnPanClick && !moved;
         _drag = DragMode.None;
         _clearSelectionOnPanClick = false;
         _pressedLink = null;
+        _pendingImageClick = null;
         _autoScroll.Stop();
         if (drag == DragMode.Select && (moved || (point - _downPoint).Length >= 3)) UpdateSelectionEnd(point);
         if (IsMouseCaptured) ReleaseMouseCapture();
@@ -2515,6 +2707,17 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         if (drag == DragMode.Link && !moved && link != null) ActivateLink(link);
         Cursor = _handTool || _spaceHeld ? HandCursors.Open(this) : null;
         UpdateHoverCursor(point);
+        if (!moved && pendingImage is Point imagePoint)
+        {
+            int session = _selSession;
+            var doc = _doc;
+            var image = await ImageAtPointAsync(imagePoint);
+            if (image != null && doc == _doc && session == _selSession)
+            {
+                SelectImage(image);
+                UpdateHoverCursor(Mouse.GetPosition(this));
+            }
+        }
     }
 
     protected override void OnLostMouseCapture(MouseEventArgs e)
@@ -2523,6 +2726,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         if (_drag == DragMode.Select) InvalidateSelectionQueries();
         _drag = DragMode.None;
         _clearSelectionOnPanClick = false;
+        _pendingImageClick = null;
         _autoScroll.Stop();
     }
 
@@ -2566,14 +2770,20 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
             Cursor = Cursors.Hand;
             return;
         }
+        if (_handTool && !AppSettings.Current.HandToolSelectsText)
+        {
+            Cursor = HandCursors.Open(this);
+            return;
+        }
         if (doc.TryGetTextLayout(hitPage, out var cachedLayout))
         {
             Cursor = cachedLayout.HitTestChar(hitNorm, nearest: false) >= 0
-                ? Cursors.IBeam : _handTool ? HandCursors.Open(this) : null;
+                ? Cursors.IBeam
+                : _handTool && ImageAt(hitPage, hitNorm) == null ? HandCursors.Open(this) : null;
             return;
         }
 
-        Cursor = _handTool ? HandCursors.Open(this) : null;
+        Cursor = _handTool && ImageAt(hitPage, hitNorm) == null ? HandCursors.Open(this) : null;
         if (_hoverBusy) return;
         _hoverBusy = true;
         try
@@ -2590,10 +2800,16 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
                     Cursor = Cursors.Hand;
                     break;
                 }
+                if (_handTool && !AppSettings.Current.HandToolSelectsText)
+                {
+                    Cursor = HandCursors.Open(this);
+                    break;
+                }
                 if (doc.TryGetTextLayout(page, out var layout))
                 {
                     Cursor = layout.HitTestChar(norm, nearest: false) >= 0
-                        ? Cursors.IBeam : _handTool ? HandCursors.Open(this) : null;
+                        ? Cursors.IBeam
+                        : _handTool && ImageAt(page, norm) == null ? HandCursors.Open(this) : null;
                     break;
                 }
                 await doc.GetTextLayoutAsync(page, WorkPriority.High);

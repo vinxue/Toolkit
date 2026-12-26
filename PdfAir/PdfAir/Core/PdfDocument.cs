@@ -18,11 +18,33 @@ public sealed class PdfPasswordException(bool wasIncorrect)
 
 public sealed class PdfOpenException(string message) : Exception(message);
 
+public sealed class PdfImageException(string message) : Exception(message);
+
 /// <summary>A link/bookmark target. Coordinates are PDF page space and resolved lazily.</summary>
 public readonly record struct PdfDestination(int PageIndex, double? PageX, double? PageY);
 
 /// <summary>Rects are normalized (0..1) to the page as displayed with its own /Rotate applied.</summary>
 public sealed record PdfLink(Rect[] Rects, PdfDestination? Destination, string? Uri);
+
+/// <summary>An embedded raster image on a page; Rect is normalized (0..1) to the displayed page.</summary>
+public sealed record PdfImageInfo(int Page, int[] ObjectPath, Rect Rect)
+{
+    internal bool IsVisibilityResolved { get; init; }
+    internal PdfImageHitMask? HitMask { get; init; }
+    internal bool Contains(Point point) => IsVisibilityResolved && Rect.Contains(point) && (HitMask?.Contains(point) ?? true);
+}
+
+internal sealed class PdfImageHitMask(Rect bounds, int width, int height, byte[] bits)
+{
+    public bool Contains(Point point)
+    {
+        if (!bounds.Contains(point)) return false;
+        int column = Math.Min(width - 1, (int)((point.X - bounds.X) / bounds.Width * width));
+        int row = Math.Min(height - 1, (int)((point.Y - bounds.Y) / bounds.Height * height));
+        int index = row * width + column;
+        return (bits[index >> 3] & (1 << (index & 7))) != 0;
+    }
+}
 
 public sealed record SearchMatch(int Page, int CharIndex, int Length, Rect[] Rects)
 {
@@ -86,6 +108,8 @@ public sealed class OutlineNode : System.ComponentModel.INotifyPropertyChanged
 /// </summary>
 public sealed unsafe class PdfDocument
 {
+    private const long MaxImageBitmapBytes = 64L << 20;
+    private const int MaxImageDimension = 16_384;
     private const int NormScale = 1_000_000;
     private const int PageCacheSize = 4;
     private const int TextLayoutCacheSize = 32;
@@ -296,6 +320,23 @@ public sealed unsafe class PdfDocument
 
     public Task<PdfLink[]> GetLinksAsync(int page) =>
         PdfiumWorker.Run(() => GetLinks(page), WorkPriority.Normal);
+
+    public Task<PdfImageInfo[]> GetImagesAsync(int page) =>
+        PdfiumWorker.Run(() => GetImages(page), WorkPriority.Normal);
+
+    public Task<PdfImageInfo?> GetVisibleImageAsync(PdfImageInfo image) =>
+        PdfiumWorker.Run(() =>
+        {
+            var entry = GetEntry(image.Page);
+            var obj = GetImageObject(entry.Page, image.ObjectPath, out _);
+            if (obj == IntPtr.Zero) throw new PdfImageException("The image could not be found.");
+            GetImagePixelSize(obj);
+            return CreateVisibleImage(entry.Page, image.Page, image.ObjectPath, image.Rect);
+        }, WorkPriority.High);
+
+    public Task<BitmapSource?> GetImageBitmapAsync(PdfImageInfo image) =>
+        PdfiumWorker.Run<BitmapSource?>(() => GetImageBitmap(image) ??
+            throw new PdfImageException("The image could not be rendered."), WorkPriority.High);
 
     /// <summary>Resolves a destination to a normalized point, or null to mean "top of page".</summary>
     public Task<Point?> GetDestinationPointAsync(PdfDestination destination) =>
@@ -949,6 +990,262 @@ public sealed unsafe class PdfDocument
             }
         }
         return [.. links];
+    }
+
+    private PdfImageInfo[] GetImages(int pageIndex)
+    {
+        var entry = GetEntry(pageIndex);
+        var images = new List<PdfImageInfo>();
+        var path = new List<int>(4);
+        var identity = new FS_MATRIX { A = 1, D = 1 };
+        int count = Native.FPDFPage_CountObjects(entry.Page);
+        for (int i = 0; i < count; i++)
+        {
+            var obj = Native.FPDFPage_GetObject(entry.Page, i);
+            if (obj == IntPtr.Zero) continue;
+            path.Add(i);
+            CollectImages(entry.Page, pageIndex, obj, identity, path, images, depth: 0);
+            path.RemoveAt(path.Count - 1);
+        }
+        return [.. images];
+    }
+
+    private void CollectImages(IntPtr page, int pageIndex, IntPtr obj, FS_MATRIX parentMatrix,
+        List<int> path, List<PdfImageInfo> results, int depth)
+    {
+        if (depth > 16 || results.Count >= 512) return;
+        int type = Native.FPDFPageObj_GetType(obj);
+        if (type is Native.FPDF_PAGEOBJ_IMAGE or Native.FPDF_PAGEOBJ_FORM)
+        {
+            int active;
+            if (Native.FPDFPageObj_GetIsActive(obj, &active) == 0 || active == 0) return;
+        }
+        if (type == Native.FPDF_PAGEOBJ_IMAGE)
+        {
+            float left, bottom, right, top;
+            if (Native.FPDFPageObj_GetBounds(obj, &left, &bottom, &right, &top) == 0) return;
+
+            var rect = depth == 0
+                ? NormRect(page, left, top, right, bottom)
+                : TransformedNormRect(page, left, bottom, right, top, parentMatrix);
+
+            rect.Intersect(new Rect(0, 0, 1, 1));
+            if (!rect.IsEmpty && rect.Width >= 0.005 && rect.Height >= 0.005)
+                results.Add(new PdfImageInfo(pageIndex, [.. path], rect));
+        }
+        else if (type == Native.FPDF_PAGEOBJ_FORM)
+        {
+            FS_MATRIX local;
+            if (Native.FPDFPageObj_GetMatrix(obj, &local) == 0)
+                local = new FS_MATRIX { A = 1, D = 1 };
+            var combined = MultiplyMatrix(local, parentMatrix);
+            int childCount = Native.FPDFFormObj_CountObjects(obj);
+            for (int i = 0; i < childCount; i++)
+            {
+                var child = Native.FPDFFormObj_GetObject(obj, (uint)i);
+                if (child == IntPtr.Zero) continue;
+                path.Add(i);
+                CollectImages(page, pageIndex, child, combined, path, results, depth + 1);
+                path.RemoveAt(path.Count - 1);
+            }
+        }
+    }
+
+    private PdfImageInfo? CreateVisibleImage(IntPtr page, int pageIndex, int[] path, Rect bounds)
+    {
+        var pageSize = PageSizes[pageIndex];
+        double displayedWidth = bounds.Width * pageSize.Width;
+        double displayedHeight = bounds.Height * pageSize.Height;
+        if (!double.IsFinite(displayedWidth) || !double.IsFinite(displayedHeight) ||
+            displayedWidth <= 0 || displayedHeight <= 0) return null;
+        double scale = 128 / Math.Max(displayedWidth, displayedHeight);
+        int width = Math.Clamp((int)Math.Ceiling(displayedWidth * scale), 1, 128);
+        int height = Math.Clamp((int)Math.Ceiling(displayedHeight * scale), 1, 128);
+        var matrix = new FS_MATRIX
+        {
+            A = (float)(width / displayedWidth), D = (float)(height / displayedHeight),
+            E = (float)(-bounds.X * width / bounds.Width), F = (float)(-bounds.Y * height / bounds.Height),
+        };
+        var bitmap = RenderIsolatedImage(page, path, matrix, width, height);
+        if (bitmap == null) throw new PdfImageException("The image could not be inspected.");
+        var pixels = new byte[width * height * 4];
+        bitmap.CopyPixels(pixels, width * 4, 0);
+        var bits = new byte[(width * height + 7) / 8];
+        int left = width, top = height, right = -1, bottom = -1, visible = 0;
+        for (int row = 0; row < height; row++)
+        {
+            for (int column = 0; column < width; column++)
+            {
+                int index = row * width + column;
+                if (pixels[index * 4 + 3] == 0) continue;
+                bits[index >> 3] |= (byte)(1 << (index & 7));
+                left = Math.Min(left, column);
+                top = Math.Min(top, row);
+                right = Math.Max(right, column);
+                bottom = Math.Max(bottom, row);
+                visible++;
+            }
+        }
+        if (visible == 0) return null;
+        var visibleBounds = new Rect(bounds.X + bounds.Width * left / width, bounds.Y + bounds.Height * top / height,
+            bounds.Width * (right - left + 1) / width, bounds.Height * (bottom - top + 1) / height);
+        return new PdfImageInfo(pageIndex, path, visibleBounds)
+        {
+            IsVisibilityResolved = true,
+            HitMask = visible == width * height ? null : new PdfImageHitMask(bounds, width, height, bits),
+        };
+    }
+
+    private static FS_MATRIX MultiplyMatrix(FS_MATRIX m1, FS_MATRIX m2) => new()
+    {
+        A = m1.A * m2.A + m1.B * m2.C,
+        B = m1.A * m2.B + m1.B * m2.D,
+        C = m1.C * m2.A + m1.D * m2.C,
+        D = m1.C * m2.B + m1.D * m2.D,
+        E = m1.E * m2.A + m1.F * m2.C + m2.E,
+        F = m1.E * m2.B + m1.F * m2.D + m2.F,
+    };
+
+    private static Rect TransformedNormRect(IntPtr page, float left, float bottom, float right, float top, FS_MATRIX m)
+    {
+        static (double X, double Y) Apply(double x, double y, FS_MATRIX m) =>
+            (m.A * x + m.C * y + m.E, m.B * x + m.D * y + m.F);
+
+        var p1 = Apply(left, bottom, m);
+        var p2 = Apply(right, bottom, m);
+        var p3 = Apply(left, top, m);
+        var p4 = Apply(right, top, m);
+
+        double minX = Math.Min(Math.Min(p1.X, p2.X), Math.Min(p3.X, p4.X));
+        double maxX = Math.Max(Math.Max(p1.X, p2.X), Math.Max(p3.X, p4.X));
+        double minY = Math.Min(Math.Min(p1.Y, p2.Y), Math.Min(p3.Y, p4.Y));
+        double maxY = Math.Max(Math.Max(p1.Y, p2.Y), Math.Max(p3.Y, p4.Y));
+        return NormRect(page, minX, maxY, maxX, minY);
+    }
+
+    private static IntPtr GetImageObject(IntPtr page, int[] objectPath, out FS_MATRIX imageMatrix)
+    {
+        imageMatrix = new FS_MATRIX { A = 1, D = 1 };
+        if (objectPath.Length == 0) return IntPtr.Zero;
+        IntPtr obj = Native.FPDFPage_GetObject(page, objectPath[0]);
+        for (int depth = 0; depth < objectPath.Length; depth++)
+        {
+            FS_MATRIX local;
+            if (obj == IntPtr.Zero || Native.FPDFPageObj_GetMatrix(obj, &local) == 0) return IntPtr.Zero;
+            imageMatrix = MultiplyMatrix(local, imageMatrix);
+            if (depth == objectPath.Length - 1) break;
+            if (Native.FPDFPageObj_GetType(obj) != Native.FPDF_PAGEOBJ_FORM) return IntPtr.Zero;
+            obj = Native.FPDFFormObj_GetObject(obj, (uint)objectPath[depth + 1]);
+        }
+        return obj != IntPtr.Zero && Native.FPDFPageObj_GetType(obj) == Native.FPDF_PAGEOBJ_IMAGE ? obj : IntPtr.Zero;
+    }
+
+    private static (int Width, int Height) GetImagePixelSize(IntPtr obj)
+    {
+        uint pixelWidth, pixelHeight;
+        if (Native.FPDFImageObj_GetImagePixelSize(obj, &pixelWidth, &pixelHeight) == 0 ||
+            pixelWidth == 0 || pixelHeight == 0)
+            throw new PdfImageException("The image dimensions could not be read.");
+        if (pixelWidth > MaxImageDimension || pixelHeight > MaxImageDimension ||
+            (ulong)pixelWidth * pixelHeight > MaxImageBitmapBytes / 4)
+            throw new PdfImageException("This image is too large to process. The limit is 64 MiB of pixel data and 16,384 pixels per side.");
+        return ((int)pixelWidth, (int)pixelHeight);
+    }
+
+    private BitmapSource? GetImageBitmap(PdfImageInfo image)
+    {
+        var entry = GetEntry(image.Page);
+        var obj = GetImageObject(entry.Page, image.ObjectPath, out var imageMatrix);
+        if (obj == IntPtr.Zero || !TryGetPageDisplayMatrix(entry.Page, out var pageMatrix)) return null;
+        var (pixelWidth, pixelHeight) = GetImagePixelSize(obj);
+        var displayed = MultiplyMatrix(imageMatrix, pageMatrix);
+        var toPixels = new Matrix(displayed.A, displayed.B, displayed.C, displayed.D, displayed.E, displayed.F);
+        if (!toPixels.HasInverse) return null;
+        toPixels.Invert();
+        toPixels.Scale(pixelWidth, -(double)pixelHeight);
+        toPixels.Translate(0, pixelHeight);
+        var renderingMatrix = new FS_MATRIX
+        {
+            A = (float)toPixels.M11, B = (float)toPixels.M12,
+            C = (float)toPixels.M21, D = (float)toPixels.M22,
+            E = (float)toPixels.OffsetX, F = (float)toPixels.OffsetY,
+        };
+        return RenderIsolatedImage(entry.Page, image.ObjectPath, renderingMatrix, (int)pixelWidth, (int)pixelHeight);
+    }
+
+    private static bool TryGetPageDisplayMatrix(IntPtr page, out FS_MATRIX matrix)
+    {
+        FS_RECTF bounds;
+        if (Native.FPDF_GetPageBoundingBox(page, &bounds) == 0)
+        {
+            matrix = default;
+            return false;
+        }
+        matrix = Native.FPDFPage_GetRotation(page) switch
+        {
+            1 => new FS_MATRIX { B = 1, C = 1, E = -bounds.Bottom, F = -bounds.Left },
+            2 => new FS_MATRIX { A = -1, D = 1, E = bounds.Right, F = -bounds.Bottom },
+            3 => new FS_MATRIX { B = -1, C = -1, E = bounds.Top, F = bounds.Right },
+            _ => new FS_MATRIX { A = 1, D = -1, E = -bounds.Left, F = bounds.Top },
+        };
+        return true;
+    }
+
+    private static BitmapSource? RenderIsolatedImage(IntPtr page, int[] objectPath, FS_MATRIX matrix, int width, int height)
+    {
+        if (objectPath.Length == 0 || width <= 0 || height <= 0 || (long)width * height > int.MaxValue / 4) return null;
+        var hidden = new List<IntPtr>();
+        IntPtr bitmap = IntPtr.Zero;
+        try
+        {
+            IntPtr parent = page;
+            for (int depth = 0; depth < objectPath.Length; depth++)
+            {
+                int count = depth == 0 ? Native.FPDFPage_CountObjects(parent) : Native.FPDFFormObj_CountObjects(parent);
+                if ((uint)objectPath[depth] >= (uint)count || count < 0) return null;
+                IntPtr selected = IntPtr.Zero;
+                for (int index = 0; index < count; index++)
+                {
+                    var candidate = depth == 0 ? Native.FPDFPage_GetObject(parent, index)
+                        : Native.FPDFFormObj_GetObject(parent, (uint)index);
+                    if (candidate == IntPtr.Zero) continue;
+                    int active;
+                    if (Native.FPDFPageObj_GetIsActive(candidate, &active) == 0) return null;
+                    if (index == objectPath[depth])
+                    {
+                        if (active == 0) return null;
+                        selected = candidate;
+                    }
+                    else if (active != 0)
+                    {
+                        if (Native.FPDFPageObj_SetIsActive(candidate, 0) == 0) return null;
+                        hidden.Add(candidate);
+                    }
+                }
+                if (selected == IntPtr.Zero) return null;
+                if (depth < objectPath.Length - 1 && Native.FPDFPageObj_GetType(selected) != Native.FPDF_PAGEOBJ_FORM) return null;
+                parent = selected;
+            }
+            if (Native.FPDFPageObj_GetType(parent) != Native.FPDF_PAGEOBJ_IMAGE) return null;
+
+            bitmap = Native.FPDFBitmap_CreateEx(width, height, Native.FPDFBitmap_BGRA, null, 0);
+            if (bitmap == IntPtr.Zero) return null;
+            Native.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0);
+            var clipping = new FS_RECTF { Right = width, Bottom = height };
+            Native.FPDF_RenderPageBitmapWithMatrix(bitmap, page, &matrix, &clipping, 0);
+            int stride = Native.FPDFBitmap_GetStride(bitmap);
+            void* buffer = Native.FPDFBitmap_GetBuffer(bitmap);
+            long bytes = (long)stride * height;
+            if (stride <= 0 || buffer == null || bytes > int.MaxValue) return null;
+            var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, (IntPtr)buffer, (int)bytes, stride);
+            source.Freeze();
+            return source;
+        }
+        finally
+        {
+            if (bitmap != IntPtr.Zero) Native.FPDFBitmap_Destroy(bitmap);
+            foreach (var candidate in hidden) Native.FPDFPageObj_SetIsActive(candidate, 1);
+        }
     }
 
     private (PdfDestination?, string?) ReadAction(IntPtr action)

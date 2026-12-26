@@ -29,6 +29,10 @@
 
         <!-- Sidebar: thumbnails / bookmarks -->
         <Grid x:Name="Sidebar" Margin="6,0,0,0">
+            <Grid.Resources>
+                <!-- WPF Track halves this value: 60 gives a 30-DIP minimum thumb across all sidebar lists. -->
+                <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">60</sys:Double>
+            </Grid.Resources>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -92,10 +96,6 @@
                      IsVisibleChanged="OnSearchResultsVisibilityChanged" ScrollViewer.ScrollChanged="OnSearchResultsScrollChanged"
                      SelectionChanged="OnSearchResultSelectionChanged" MouseLeftButtonUp="OnSearchResultClick"
                      KeyDown="OnSearchResultsKeyDown">
-                <ListBox.Resources>
-                    <!-- WPF Track halves this value: 96 gives a 48-DIP minimum thumb, scoped to this list. -->
-                    <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">96</sys:Double>
-                </ListBox.Resources>
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="Height" Value="84" />
@@ -346,11 +346,12 @@
                               VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Auto">
                     <controls:DocumentView x:Name="View" ContextMenuOpening="OnViewContextMenuOpening">
                         <controls:DocumentView.ContextMenu>
-                            <ContextMenu>
+                            <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14" Closed="OnViewContextMenuClosed">
                                 <MenuItem x:Name="OpenLinkMenuItem" Header="Open link" Click="OnOpenLinkClick" />
                                 <MenuItem x:Name="CopyLinkMenuItem" Header="Copy link address" Click="OnCopyLinkClick" />
                                 <Separator x:Name="LinkSeparator" />
                                 <MenuItem x:Name="CopyMenuItem" Header="Copy" InputGestureText="Ctrl+C" Click="OnCopyClick" />
+                                <MenuItem x:Name="SaveImageMenuItem" Header="Save image as…" Click="OnSaveImageClick" />
                                 <MenuItem x:Name="FindSelectionMenuItem" Header="Find selected text" InputGestureText="Ctrl+F" Click="OnFindSelectionClick" />
                                 <MenuItem Header="Select all" InputGestureText="Ctrl+A" Click="OnSelectAllClick" />
                                 <Separator />
@@ -359,10 +360,9 @@
                                 <Separator />
                                 <MenuItem Header="Rotate clockwise" InputGestureText="Ctrl+]" Click="OnRotateClockwiseClick" />
                                 <MenuItem Header="Rotate counterclockwise" InputGestureText="Ctrl+[" Click="OnRotateCounterclockwiseClick" />
-                                <Separator />
                                 <MenuItem x:Name="HandToolMenuItem" Header="Hand tool" InputGestureText="Ctrl+H" IsCheckable="True" Click="OnHandToolClick" />
                                 <Separator />
-                                <MenuItem Header="Document properties" InputGestureText="Ctrl+D" Click="OnPropertiesClick" />
+                                <MenuItem Header="Document properties…" InputGestureText="Ctrl+D" Click="OnPropertiesClick" />
                             </ContextMenu>
                         </controls:DocumentView.ContextMenu>
                     </controls:DocumentView>
