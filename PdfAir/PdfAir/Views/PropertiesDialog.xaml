@@ -4,6 +4,7 @@
         Title="Document properties"
         Width="560" SizeToContent="Height"
         ResizeMode="NoResize" ShowInTaskbar="False"
+        UseLayoutRounding="True"
         WindowStartupLocation="CenterOwner">
     <Window.Resources>
         <Style x:Key="SectionHeader" TargetType="TextBlock">
