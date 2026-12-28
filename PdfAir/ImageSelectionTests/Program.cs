@@ -1,0 +1,1449 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using PdfAir.Controls;
+using PdfAir.Core;
+using PdfAir.Core.Pdfium;
+using PdfAir.Views;
+
+namespace PdfAir.ImageSelectionTests;
+
+internal static class Program
+{
+    private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly List<object> ScanBenchmarks = [];
+
+    [STAThread]
+    private static int Main()
+    {
+        var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+#pragma warning disable WPF0001
+        application.ThemeMode = ThemeMode.Light;
+#pragma warning restore WPF0001
+        application.Resources["IconFont"] = new FontFamily("Segoe Fluent Icons");
+        application.Resources["IconButton"] = new Style(typeof(ButtonBase));
+        application.Resources["IconToggleButton"] = new Style(typeof(ToggleButton));
+        application.Resources["IconRadioButton"] = new Style(typeof(RadioButton));
+        application.Resources["CaptionText"] = new Style(typeof(TextBlock));
+        application.Resources["AccentButtonStyle"] = new Style(typeof(Button));
+        application.Resources["ToolbarSeparator"] = new Style(typeof(Border));
+        application.Resources["SmallIconButton"] = new Style(typeof(Button));
+        application.Resources["DocumentTabItem"] = new Style(typeof(ListBoxItem));
+        var errors = new List<Exception>();
+        application.DispatcherUnhandledException += (_, args) => { errors.Add(args.Exception); args.Handled = true; };
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var work = RunAsync(errors);
+        var frame = new DispatcherFrame();
+        _ = work.ContinueWith(_ => application.Dispatcher.BeginInvoke(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
+        try
+        {
+            work.GetAwaiter().GetResult();
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                passed = true, originalResolution = true, softMask = true, nestedForm = true,
+                rotatedPage = true, pageUnchanged = true, selectionExclusive = true,
+                contextMenuTarget = true,
+                documentDefaultsIsolated = true,
+                preferencesCompactLayout = true, fullRowCheckBoxes = true, disabledRowFeedback = true,
+                preferencesMaximizedBounds = true, checkBoxInsets = true,
+                imageClipping = true, hiddenImagesExcluded = true, reloadViewState = true, categoryScrollReset = true,
+                pendingCopyAndSaveClose = true, pendingDocumentSwitch = true,
+                completedReadAfterUnload = true, clipboardWritten = false, userSettingsAccessed = false,
+                lazyImageMasks = true, imageProcessingLimits = true, imageFailureReporting = true,
+                defaultZoomMapping = true, scanBenchmarks = ScanBenchmarks,
+                opaqueExportCompositing = true, canceledMenuFailuresSilent = true,
+                welcomeButtonsFillRows = true,
+                cachedTilesAfterViewportResize = true,
+                viewportPresentationCancellation = true,
+                stableTabSwitching = true,
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            return 1;
+        }
+    }
+
+    private static async Task RunAsync(List<Exception> errors)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "PdfAirImages-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            TestDefaultZoomMapping();
+            TestImageEncoders();
+            string path = Path.Combine(directory, "images.pdf");
+            WritePdf(path, rotation: 0);
+            await TestViewportPresentationAsync(path);
+            await TestTabSwitchingAsync(path);
+            await TestCachedViewportResizeAsync(directory);
+            await TestWelcomeHitTargetsAsync(path);
+            await TestExtractionAsync(path);
+            await TestSelectionAsync(path);
+            await TestContextMenuAsync(path);
+            await TestPreferenceDefaultsAsync(path);
+            await TestPreferenceLayoutAsync();
+            await TestPendingReadAsync(path, closeDocument: true);
+            await TestPendingReadAsync(path, closeDocument: false);
+            await TestCompletedReadAsync(path);
+            await TestLazyImageValidationAsync(path);
+            await TestImageLimitsAsync(directory);
+            await TestCanceledMenuFailureAsync(directory);
+            await BenchmarkImageScansAsync(directory);
+            await TestReloadAsync(path);
+            await TestClippedImagesAsync(directory);
+            string rotatedPath = Path.Combine(directory, "rotated.pdf");
+            WritePdf(rotatedPath, rotation: 90);
+            await TestExtractionAsync(rotatedPath);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (errors.Count > 0) throw new AggregateException("Unexpected dispatcher exceptions.", errors);
+        }
+        finally
+        {
+            await PdfiumWorker.Run(() => { });
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task TestTabSwitchingAsync(string path)
+    {
+        var settings = AppSettings.Current;
+        var recent = settings.RecentFiles;
+        settings.RecentFiles = [];
+        var window = new MainWindow { ShowActivated = false };
+        window.Closing -= (CancelEventHandler)Delegate.CreateDelegate(typeof(CancelEventHandler), window,
+            typeof(MainWindow).GetMethod("OnClosing", PrivateInstance | BindingFlags.DeclaredOnly)!);
+        var panes = (ObservableCollection<DocumentPane>)typeof(MainWindow).GetField("_panes", PrivateInstance)!.GetValue(window)!;
+        var host = (Panel)window.FindName("PaneHost");
+        var toolbar = (UIElement)window.FindName("Toolbar");
+        var menuButton = (UIElement)window.FindName("MenuButton");
+        var owned = new List<DocumentPane>();
+        try
+        {
+            window.Show();
+            for (int index = 0; index < 3; index++)
+            {
+                var document = await PdfDocument.OpenAsync(path, null);
+                var pane = (DocumentPane)typeof(MainWindow).GetMethod("CreatePane", PrivateInstance)!.Invoke(window, [document])!;
+                owned.Add(pane);
+                host.Children.Add(pane);
+                panes.Add(pane);
+                Invoke(window, "Activate", pane);
+                await Dispatcher.Yield(DispatcherPriority.Loaded);
+                pane.UpdateLayout();
+                var view = (DocumentView)pane.FindName("View");
+                Require(await Prepare(view).WaitAsync(TimeSpan.FromSeconds(30)), "The tab fixture failed to render.");
+            }
+            Invoke(window, "Activate", panes[0]);
+            await Switching().WaitAsync(TimeSpan.FromSeconds(30));
+            Require(Active() == panes[0], "The first tab was not restored.");
+            await WithPausedPdfiumAsync(async () =>
+            {
+                Invoke(window, "CycleTab", 1);
+                var superseded = Switching();
+                Require(Active() == panes[0] && panes[0].Visibility == Visibility.Visible &&
+                    panes[1].Visibility == Visibility.Visible && panes[1].Opacity == 0 &&
+                    toolbar.IsEnabled && menuButton.IsEnabled &&
+                    !toolbar.IsHitTestVisible && !menuButton.IsHitTestVisible && !host.IsHitTestVisible,
+                    "The target tab appeared before its viewport was ready.");
+                Invoke(window, "CycleTab", 1);
+                var latest = Switching();
+                Require(panes[1].Visibility == Visibility.Collapsed && panes[1].Opacity == 1,
+                    "The superseded tab was not released.");
+                await Task.WhenAll(superseded, latest).WaitAsync(TimeSpan.FromSeconds(30));
+                Require(Active() == panes[2] && panes[2].Opacity == 1 && panes[0].Visibility == Visibility.Collapsed &&
+                    toolbar.IsEnabled && menuButton.IsEnabled && toolbar.IsHitTestVisible && menuButton.IsHitTestVisible &&
+                    host.IsHitTestVisible, "The latest tab did not commit atomically.");
+            });
+            await WithPausedPdfiumAsync(async () =>
+            {
+                Invoke(window, "Activate", panes[1]);
+                var canceled = Switching();
+                Invoke(window, "Activate", panes[2]);
+                await canceled;
+                Require(Active() == panes[2] && panes[1].Visibility == Visibility.Collapsed,
+                    "Returning to the active tab did not cancel preparation.");
+            });
+            Task resized = Task.CompletedTask;
+            await WithPausedPdfiumAsync(async () =>
+            {
+                Invoke(window, "Activate", panes[0]);
+                resized = Switching();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                window.WindowState = WindowState.Maximized;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var view = (DocumentView)panes[0].FindName("View");
+                var dpi = VisualTreeHelper.GetDpi(view);
+                Invoke(view, "OnDpiChanged", dpi, dpi);
+                Require(!resized.IsCompleted && Active() == panes[2], "Resize or DPI notification prematurely committed the target.");
+            }, releaseBeforeAwait: false);
+            await resized.WaitAsync(TimeSpan.FromSeconds(30));
+            var expandedView = (DocumentView)panes[0].FindName("View");
+            Require(Active() == panes[0] && (bool)typeof(DocumentView).GetProperty("IsReadyForPresentation", PrivateInstance)!.GetValue(expandedView)!,
+                "The resized tab committed before its final viewport was sharp.");
+            await WithPausedPdfiumAsync(async () =>
+            {
+                Invoke(window, "Activate", panes[1]);
+                var timedOut = Switching();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var view = (DocumentView)panes[1].FindName("View");
+                typeof(DocumentView).GetField("_navigationStarted", PrivateInstance)!.SetValue(view, Environment.TickCount64 - 11000);
+                await timedOut.WaitAsync(TimeSpan.FromSeconds(3));
+                Require(Active() == panes[1] && ((ListBox)window.FindName("TabList")).SelectedItem == panes[1] &&
+                    panes[1].Opacity == 1 && panes[1].Visibility == Visibility.Visible &&
+                    toolbar.IsEnabled && menuButton.IsEnabled && toolbar.IsHitTestVisible && menuButton.IsHitTestVisible &&
+                    host.IsHitTestVisible && !view.IsNavigationLoading &&
+                    ((UIElement)window.FindName("TabSwitchProgress")).Visibility == Visibility.Collapsed,
+                    "A timed-out presentation prevented access to the requested tab.");
+                var pendingTiles = (System.Collections.IDictionary)typeof(DocumentView).GetField("_pendingTiles", PrivateInstance)!.GetValue(view)!;
+                var pendingBase = (System.Collections.IDictionary)typeof(DocumentView).GetField("_pendingBase", PrivateInstance)!.GetValue(view)!;
+                Require(pendingTiles.Count + pendingBase.Count > 0, "Timeout fallback discarded ongoing page rendering.");
+            }, releaseBeforeAwait: false);
+            await WithPausedPdfiumAsync(async () =>
+            {
+                Invoke(window, "Activate", panes[2]);
+                var deadline = Switching();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var request = (CancellationTokenSource)typeof(MainWindow).GetField("_tabSwitchCancellation", PrivateInstance)!.GetValue(window)!;
+                request.Cancel();
+                await deadline.WaitAsync(TimeSpan.FromSeconds(3));
+                Require(Active() == panes[2] && panes[2].Visibility == Visibility.Visible && panes[2].Opacity == 1 &&
+                    toolbar.IsHitTestVisible && menuButton.IsHitTestVisible && host.IsHitTestVisible,
+                    "The overall deadline prevented committing the latest tab request.");
+            }, releaseBeforeAwait: false);
+            Invoke(window, "Activate", panes[0]);
+            await Switching().WaitAsync(TimeSpan.FromSeconds(30));
+            Task failed = Task.CompletedTask;
+            await WithPausedPdfiumAsync(async () =>
+            {
+                Invoke(window, "Activate", panes[1]);
+                failed = Switching();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                panes[1].Document.Close();
+            }, releaseBeforeAwait: false);
+            await failed.WaitAsync(TimeSpan.FromSeconds(30));
+            Require(Active() == panes[1] && panes[1].Visibility == Visibility.Visible && panes[1].Opacity == 1 &&
+                toolbar.IsEnabled && toolbar.IsHitTestVisible && menuButton.IsEnabled && menuButton.IsHitTestVisible,
+                "A failed render prevented access to the requested tab.");
+            Invoke(window, "Activate", panes[0]);
+            await Switching().WaitAsync(TimeSpan.FromSeconds(30));
+            await WithPausedPdfiumAsync(async () =>
+            {
+                var removed = panes[1];
+                Invoke(window, "Activate", removed);
+                var canceled = Switching();
+                Invoke(window, "DetachPane", removed);
+                removed.Close();
+                await canceled;
+                await Switching().WaitAsync(TimeSpan.FromSeconds(30));
+                Require(Active() != removed && removed.Opacity == 1, "A removed tab committed after cancellation.");
+            });
+            foreach (var pane in panes)
+            {
+                var view = (DocumentView)pane.FindName("View");
+                Require(!view.CanGoBack, "Tab switching added navigation history.");
+                if (pane != Active())
+                {
+                    var images = (System.Collections.IDictionary)typeof(DocumentView).GetField("_images", PrivateInstance)!.GetValue(view)!;
+                    var tiles = (System.Collections.IDictionary)typeof(DocumentView).GetField("_tiles", PrivateInstance)!.GetValue(view)!;
+                    Require(images.Count == 0 && tiles.Count == 0, "An inactive tab retained its page cache.");
+                }
+            }
+        }
+        finally
+        {
+            Invoke(window, "SetActive", new object[] { null! });
+            foreach (var pane in owned) pane.Close();
+            window.Close();
+            settings.RecentFiles = recent;
+        }
+
+        DocumentPane? Active() => (DocumentPane?)typeof(MainWindow).GetField("_active", PrivateInstance)!.GetValue(window);
+        Task Switching() => (Task)typeof(MainWindow).GetField("_tabSwitchTask", PrivateInstance)!.GetValue(window)!;
+        static Task<bool> Prepare(DocumentView view) =>
+            (Task<bool>)typeof(DocumentView).GetMethod("PrepareForPresentationAsync", PrivateInstance)!.Invoke(view, [CancellationToken.None])!;
+    }
+
+    private static async Task TestViewportPresentationAsync(string path)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        var view = new DocumentView();
+        var window = new Window { Content = view, Width = 800, Height = 600, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            Load(view, document);
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var position = view.ReadingPosition;
+            double zoom = view.Zoom;
+            Require(await Prepare(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30)), "The viewport never became ready for presentation.");
+            Require(view.ReadingPosition == position && view.Zoom == zoom && !view.CanGoBack,
+                "Preparing a viewport changed its reading position, zoom or history.");
+            await WithPausedPdfiumAsync(async () =>
+            {
+                view.Visibility = Visibility.Collapsed;
+                view.Visibility = Visibility.Visible;
+                window.UpdateLayout();
+                using var cancellation = new CancellationTokenSource();
+                var preparing = Prepare(cancellation.Token);
+                Require(!preparing.IsCompleted, "A cold viewport was presented before PDFium rendered it.");
+                cancellation.Cancel();
+                Require(!await preparing && !view.IsNavigationLoading, "Canceled presentation remained active.");
+            });
+            Require(await view.NavigateAsync(new PdfDestination(0, null, null), presentWhenReady: true)
+                .WaitAsync(TimeSpan.FromSeconds(30)) && view.CanGoBack && !view.IsNavigationLoading,
+                "Outline navigation stopped presenting or recording history after canceled tab preparation.");
+        }
+        finally { view.Unload(); window.Close(); document.Close(); }
+
+        Task<bool> Prepare(CancellationToken token) =>
+            (Task<bool>)typeof(DocumentView).GetMethod("PrepareForPresentationAsync", PrivateInstance)!.Invoke(view, [token])!;
+    }
+
+    private static async Task TestCachedViewportResizeAsync(string directory)
+    {
+        string path = Path.Combine(directory, "resize.pdf");
+        WritePdf(path, 0, pageContent: "0.15 0.65 0.35 rg 0 0 300 300 re f\n");
+        var document = await PdfDocument.OpenAsync(path, null);
+        var expanded = new Size(2000, 1100);
+        var restored = new Size(600, 400);
+        var view = new DocumentView
+        {
+            Width = expanded.Width, Height = expanded.Height,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+        };
+        var window = new Window { Content = view, Width = 640, Height = 480, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            view.Load(document, 0, ZoomMode.FitWidth, 1, false, false, true);
+            window.Show();
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            EventHandler rendering = (_, _) =>
+            {
+                object[] arguments = [false];
+                bool sharp = (bool)typeof(DocumentView).GetMethod("IsViewportSharp", PrivateInstance)!.Invoke(view, arguments)!;
+                if (sharp) completion.TrySetResult();
+                else if ((bool)arguments[0]) completion.TrySetException(new InvalidOperationException("Viewport fixture failed to render."));
+            };
+            CompositionTarget.Rendering += rendering;
+            try { await completion.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
+            finally { CompositionTarget.Rendering -= rendering; }
+            CheckDrawing("initial expanded viewport");
+            for (int cycle = 0; cycle < 3; cycle++)
+            {
+                view.Width = restored.Width;
+                view.Height = restored.Height;
+                view.Measure(restored);
+                view.Arrange(new Rect(restored));
+                view.Width = expanded.Width;
+                view.Height = expanded.Height;
+                view.Measure(expanded);
+                Require(view.RenderSize == restored && view.ViewportWidth == expanded.Width,
+                    "The fixture did not retain the old RenderSize during the viewport transition.");
+                object[] arguments = [false];
+                Require((bool)typeof(DocumentView).GetMethod("IsViewportSharp", PrivateInstance)!.Invoke(view, arguments)!,
+                    "The repeated expansion did not reuse its cached tiles.");
+                CheckDrawing($"cached expansion {cycle + 1} before arrange");
+                view.Arrange(new Rect(expanded));
+            }
+
+            void CheckDrawing(string stage)
+            {
+                var visual = new DrawingVisual();
+                using (var context = visual.RenderOpen()) Invoke(view, "RenderPages", context);
+                var bitmap = new RenderTargetBitmap((int)expanded.Width, (int)expanded.Height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(visual);
+                var pixels = Pixels(bitmap);
+                var page = (Rect)typeof(DocumentView).GetMethod("DrawRect", PrivateInstance)!
+                    .Invoke(view, [0, VisualTreeHelper.GetDpi(view)])!;
+                page.Intersect(new Rect(expanded));
+                Require(!page.IsEmpty, "The viewport fixture has no visible page.");
+                foreach (double horizontal in new[] { 0.15, 0.5, 0.85 })
+                    foreach (double vertical in new[] { 0.15, 0.5, 0.85 })
+                    {
+                        int column = (int)(page.Left + page.Width * horizontal);
+                        int row = (int)(page.Top + page.Height * vertical);
+                        int offset = (row * bitmap.PixelWidth + column) * 4;
+                        Require(pixels[offset] is >= 40 and <= 130 && pixels[offset + 1] >= 130 &&
+                            pixels[offset + 2] <= 90 && pixels[offset + 3] == 255,
+                            $"Missing cached page pixels at {horizontal},{vertical} during {stage}.");
+                    }
+            }
+        }
+        finally { view.Unload(); window.Close(); document.Close(); }
+    }
+
+    private static async Task TestWelcomeHitTargetsAsync(string path)
+    {
+        var settings = AppSettings.Current;
+        var previousRecent = settings.RecentFiles;
+        settings.RecentFiles = [new RecentFileEntry { Path = path, LastOpened = DateTime.Now }];
+        var window = new MainWindow { ShowActivated = false };
+        window.Closing -= (CancelEventHandler)Delegate.CreateDelegate(typeof(CancelEventHandler), window,
+            typeof(MainWindow).GetMethod("OnClosing", PrivateInstance | BindingFlags.DeclaredOnly)!);
+#pragma warning disable WPF0001
+        var previousTheme = Application.Current.ThemeMode;
+#pragma warning restore WPF0001
+        try
+        {
+            window.Show();
+            var recent = (ItemsControl)window.FindName("RecentList");
+            recent.ItemsSource = new[]
+            {
+                new { FilePath = path, FileName = "a.pdf", Directory = @"C:\", HasPageBadge = false, PageBadge = "", OpenedLabel = "Today", OpenedFull = "Today", IsLast = false },
+                new { FilePath = path, FileName = "a longer document name.pdf", Directory = @"C:\Documents", HasPageBadge = false, PageBadge = "", OpenedLabel = "Today", OpenedFull = "Today", IsLast = true },
+            };
+#pragma warning disable WPF0001
+            foreach (var theme in new[] { ThemeMode.Light, ThemeMode.Dark })
+            {
+                Application.Current.ThemeMode = theme;
+#pragma warning restore WPF0001
+                foreach (double width in new[] { 1200d, window.MinWidth })
+                {
+                    window.Width = width;
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var drop = (Button)window.FindName("DropCue");
+                    var zone = (Grid)window.FindName("CompactDropZone");
+                    Require(Math.Abs(drop.ActualWidth - zone.ActualWidth) <= 2, "The welcome drop button does not fill its banner.");
+                    var point = zone.TranslatePoint(new Point(zone.ActualWidth - 10, zone.ActualHeight / 2), window);
+                    Require(HasAncestor(window.InputHitTest(point) as DependencyObject, drop), "The right side of the drop banner is not clickable.");
+                    var buttons = VisualElements(recent).OfType<Button>()
+                        .Where(button => ReferenceEquals(button.Style, window.Resources["WelcomeFileButton"])).ToList();
+                    Require(buttons.Count == 2, "The recent-file fixture was not realized.");
+                    double? datePosition = null;
+                    foreach (var button in buttons)
+                    {
+                        var row = (Grid)button.Parent;
+                        double available = row.ColumnDefinitions[0].ActualWidth;
+                        Require(Math.Abs(button.ActualWidth - available) <= 2, "A recent-file button does not fill its column.");
+                        var rowPoint = row.TranslatePoint(new Point(available - 8, row.ActualHeight / 2), window);
+                        Require(HasAncestor(window.InputHitTest(rowPoint) as DependencyObject, button), "The right side of a recent-file row is not clickable.");
+                        Require(button.FocusVisualStyle != null && drop.FocusVisualStyle != null, "Native focus styling was lost.");
+                        var date = VisualElements(button).OfType<TextBlock>().First(text => text.Text == "Today");
+                        double position = date.TranslatePoint(new Point(), recent).X;
+                        Require(datePosition == null || Math.Abs(datePosition.Value - position) <= 2, "Recent-file dates are not aligned.");
+                        datePosition = position;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            window.Close();
+            settings.RecentFiles = previousRecent;
+#pragma warning disable WPF0001
+            Application.Current.ThemeMode = previousTheme;
+#pragma warning restore WPF0001
+        }
+    }
+
+    private static void TestDefaultZoomMapping()
+    {
+        foreach (var (setting, expected) in new[]
+        {
+            ("FitWidth", "FitWidth"), ("FitPage", "FitPage"), ("ActualSize", "Custom"), ("Unknown", "FitWidth"),
+        })
+        {
+            var settings = new AppSettings { DefaultZoom = setting };
+            var zoom = settings.GetDefaultZoom();
+            Require(zoom.ZoomMode == expected && zoom.Zoom == 1, "Default zoom mapping was incorrect.");
+            settings.AddRecent(@"C:\default-zoom-test.pdf");
+            Require(settings.RecentFiles[0].ZoomMode == zoom.ZoomMode && settings.RecentFiles[0].Zoom == zoom.Zoom,
+                "New recent files used a different default zoom mapping.");
+        }
+    }
+
+    private static void TestImageEncoders()
+    {
+        const int width = 67, height = 32;
+        var original = new byte[width * height * 4];
+        for (int row = 0; row < height; row++)
+            for (int column = 0; column < width; column++)
+            {
+                int offset = (row * width + column) * 4;
+                original[offset] = column < 44 ? (byte)0 : (byte)60;
+                original[offset + 1] = column < 44 ? (byte)0 : (byte)40;
+                original[offset + 2] = column < 44 ? (byte)255 : (byte)20;
+                original[offset + 3] = column < 22 ? (byte)0 : column < 44 ? (byte)128 : (byte)255;
+            }
+        var source = BitmapSource.Create(width, height, 144, 96, PixelFormats.Bgra32, null, original, width * 4);
+        source.Freeze();
+        foreach (string extension in new[] { ".png", ".jpg", ".jpeg", ".bmp" })
+        {
+            var encoder = ImageEncoder(source, extension);
+            Require(encoder.Frames[0].PixelWidth == width && encoder.Frames[0].PixelHeight == height &&
+                encoder.Frames[0].DpiX == source.DpiX && encoder.Frames[0].DpiY == source.DpiY,
+                "Preparing an export changed dimensions or DPI.");
+            using var stream = new MemoryStream();
+            encoder.Save(stream);
+            stream.Position = 0;
+            var decoded = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            var pixels = Pixels(decoded);
+            if (extension == ".png")
+            {
+                Require(original.SequenceEqual(pixels), "PNG export changed transparency or source pixels.");
+                continue;
+            }
+            Require(encoder.Frames[0].Format == PixelFormats.Bgr24, "Opaque export still contains alpha.");
+            int tolerance = extension == ".bmp" ? 0 : 5;
+            CheckPixel(11, 255, 255, 255);
+            CheckPixel(33, 127, 127, 255);
+            CheckPixel(55, 60, 40, 20);
+
+            void CheckPixel(int column, byte blue, byte green, byte red)
+            {
+                int offset = (16 * width + column) * 4;
+                Require(Math.Abs(pixels[offset] - blue) <= tolerance && Math.Abs(pixels[offset + 1] - green) <= tolerance &&
+                    Math.Abs(pixels[offset + 2] - red) <= tolerance && pixels[offset + 3] == 255,
+                    $"Incorrect white compositing in {extension} at column {column}.");
+            }
+        }
+        var premultiplied = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+        Require(Pixels(ImageEncoder(source, ".bmp").Frames[0]).SequenceEqual(Pixels(ImageEncoder(premultiplied, ".bmp").Frames[0])),
+            "Premultiplied input was composited incorrectly.");
+        Require(original.SequenceEqual(Pixels(source)), "Export modified its source bitmap.");
+    }
+
+    private static BitmapEncoder ImageEncoder(BitmapSource bitmap, string extension) =>
+        (BitmapEncoder)typeof(DocumentPane).GetMethod("CreateImageEncoder", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, [bitmap, "image" + extension])!;
+
+    private static async Task TestCanceledMenuFailureAsync(string directory)
+    {
+        string path = Path.Combine(directory, "canceled-menu-failure.pdf");
+        WritePdf(path, 0, pageContent: "q 120 0 0 60 50 50 cm /Im1 Do Q\n", sourceWidth: 5000, sourceHeight: 5000);
+        var document = await PdfDocument.OpenAsync(path, null);
+        DocumentPane? pane = null;
+        try
+        {
+            pane = new DocumentPane(document);
+            var view = (DocumentView)pane.FindName("View");
+            Load(view, document);
+            typeof(DocumentView).GetField("_pageRects", PrivateInstance)!.SetValue(view, new Rect[] { new(0, 0, 300, 300) });
+            var cache = (Dictionary<int, PdfImageInfo[]>)typeof(DocumentView).GetField("_pageImages", PrivateInstance)!.GetValue(view)!;
+            cache[0] = await document.GetImagesAsync(0);
+            var errors = new List<string>();
+            view.ImageOperationFailed += errors.Add;
+            await WithPausedPdfiumAsync(async () =>
+            {
+                var menu = InvokeTask(pane, "UpdateContextMenu", new Point(100, 210));
+                Require(!menu.IsCompleted, "The failure request was not pending.");
+                Invoke(pane, "OnViewContextMenuClosed", pane, new RoutedEventArgs());
+                await menu;
+                Require(errors.Count == 0 && !view.HasImageSelection, "Closing the menu allowed a delayed image error.");
+            });
+            await InvokeTask(pane, "UpdateContextMenu", new Point(100, 210));
+            Require(errors.Count == 1, "An active menu failure was incorrectly silenced.");
+        }
+        finally { pane?.Close(); document.Close(); }
+    }
+
+    private static async Task TestLazyImageValidationAsync(string path)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        var view = new DocumentView();
+        DocumentPane? pane = null;
+        try
+        {
+            var candidates = await document.GetImagesAsync(0);
+            Require(candidates.Length == 3 && candidates.All(image => !IsVisibilityResolved(image)),
+                "Scanning eagerly resolved image visibility.");
+            await document.GetTextLayoutAsync(0);
+            Prepare(view);
+            bool rejected = false;
+            try { view.SelectImage(candidates[0]); }
+            catch (ArgumentException) { rejected = true; }
+            Require(rejected && !view.HasSelection && view.ImageAtPoint(new Point()) == null,
+                "An unchecked bounding box was selectable.");
+
+            PdfImageInfo? verified = null;
+            await WithPausedPdfiumAsync(async () =>
+            {
+                var first = view.ImageAtPointAsync(new Point());
+                var second = view.ImageAtPointAsync(new Point());
+                Require(!first.IsCompleted && !second.IsCompleted && VisibilityRequests(view).Count == 1,
+                    "Concurrent clicks did not share one visibility request.");
+                Require(!view.HasImageSelection, "An image was selected before visibility verification.");
+                verified = await first;
+                Require(verified != null && ReferenceEquals(verified, await second), "Visibility requests were not coalesced.");
+            });
+            Require(ReferenceEquals(verified, await view.ImageAtPointAsync(new Point())) && VisibilityRequests(view).Count == 1,
+                "A completed visibility result was not cached.");
+
+            Prepare(view);
+            await WithPausedPdfiumAsync(async () =>
+            {
+                typeof(DocumentView).GetField("_pendingImageClick", PrivateInstance)!.SetValue(view, new Point());
+                var click = ObserveAsyncVoid(() => Invoke(view, "EndDrag", new Point()));
+                Require(!click.IsCompleted && !view.HasImageSelection, "A cold click selected before validation.");
+                view.ClearSelection();
+                await click;
+                Require(!view.HasImageSelection, "An expired click replaced a newer selection.");
+            });
+
+            pane = new DocumentPane(document);
+            var menuView = (DocumentView)pane.FindName("View");
+            Prepare(menuView);
+            await WithPausedPdfiumAsync(async () =>
+            {
+                var menu = InvokeTask(pane, "UpdateContextMenu", new Point());
+                Require(!menu.IsCompleted && !((MenuItem)pane.FindName("CopyMenuItem")).IsEnabled,
+                    "The menu enabled image actions before validation.");
+                Invoke(pane, "OnViewContextMenuClosed", pane, new RoutedEventArgs());
+                await menu;
+                Require(!menuView.HasImageSelection, "A closed menu committed an outdated image selection.");
+            });
+            await WithPausedPdfiumAsync(async () =>
+            {
+                var export = menuView.GetImageBitmapAsync(verified!);
+                Invoke(pane, "OnViewContextMenuClosed", pane, new RoutedEventArgs());
+                Require(await export != null, "Closing the menu canceled an already requested image export.");
+            });
+            Prepare(menuView);
+            await WithPausedPdfiumAsync(async () =>
+            {
+                typeof(DocumentView).GetField("_pendingImageClick", PrivateInstance)!.SetValue(menuView, new Point());
+                var click = ObserveAsyncVoid(() => Invoke(menuView, "EndDrag", new Point()));
+                var menu = InvokeTask(pane, "UpdateContextMenu", new Point());
+                await Task.WhenAll(click, menu);
+                Require(menuView.HasImageSelection && ((MenuItem)pane.FindName("CopyMenuItem")).IsEnabled,
+                    "An older left click invalidated the newer context menu.");
+            });
+
+            void Prepare(DocumentView target)
+            {
+                Load(target, document);
+                typeof(DocumentView).GetField("_pageRects", PrivateInstance)!.SetValue(target,
+                    new Rect[] { new(-100, -210, 300, 300) });
+                var cache = (Dictionary<int, PdfImageInfo[]>)typeof(DocumentView).GetField("_pageImages", PrivateInstance)!.GetValue(target)!;
+                cache[0] = candidates;
+            }
+        }
+        finally { view.Unload(); pane?.Close(); document.Close(); }
+    }
+
+    private static async Task WithPausedPdfiumAsync(Func<Task> check, bool releaseBeforeAwait = true)
+    {
+        using var release = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocker = PdfiumWorker.Run(() => { entered.SetResult(); release.Wait(); }, WorkPriority.High);
+        await entered.Task;
+        try
+        {
+            var result = check();
+            if (releaseBeforeAwait)
+            {
+                release.Set();
+                await blocker;
+            }
+            await result;
+        }
+        finally { release.Set(); await blocker; }
+    }
+
+    private static Dictionary<PdfImageInfo, Task<PdfImageInfo?>> VisibilityRequests(DocumentView view) =>
+        (Dictionary<PdfImageInfo, Task<PdfImageInfo?>>)typeof(DocumentView)
+            .GetField("_imageVisibilityRequests", PrivateInstance)!.GetValue(view)!;
+
+    private static bool IsVisibilityResolved(PdfImageInfo image) =>
+        (bool)typeof(PdfImageInfo).GetProperty("IsVisibilityResolved", PrivateInstance)!.GetValue(image)!;
+
+    private static async Task TestImageLimitsAsync(string directory)
+    {
+        foreach (var (width, height) in new[] { (5000, 5000), (20000, 1) })
+        {
+            string path = Path.Combine(directory, $"oversize-{width}-{height}.pdf");
+            WritePdf(path, 0, pageContent: "q 120 0 0 60 50 50 cm /Im1 Do Q\n", sourceWidth: width, sourceHeight: height);
+            var document = await PdfDocument.OpenAsync(path, null);
+            var view = new DocumentView();
+            var messages = new List<string>();
+            view.ImageOperationFailed += messages.Add;
+            try
+            {
+                var candidate = (await document.GetImagesAsync(0)).Single();
+                bool rejected = false;
+                try { await document.GetVisibleImageAsync(candidate); }
+                catch (PdfImageException exception) { rejected = exception.Message.Contains("64 MiB"); }
+                Require(rejected, "An oversized source was not rejected before mask rendering.");
+                Load(view, document);
+                Require(await view.GetImageBitmapAsync(candidate) == null && messages.Count == 1,
+                    "A rejected export did not report its failure.");
+                await ObserveAsyncVoid(() => view.CopyImage(candidate));
+                Require(messages.Count == 2 && messages.All(message => message.Contains("64 MiB")),
+                    "A rejected copy failed silently.");
+                document.Close();
+                Require(await view.GetImageBitmapAsync(candidate) == null && messages.Count == 2,
+                    "Closing the document produced an image error prompt.");
+            }
+            finally { view.Unload(); document.Close(); }
+        }
+
+        var normal = await PdfDocument.OpenAsync(Path.Combine(directory, "images.pdf"), null);
+        var normalView = new DocumentView();
+        var failures = new List<string>();
+        normalView.ImageOperationFailed += failures.Add;
+        try
+        {
+            Load(normalView, normal);
+            Require(await normalView.GetImageBitmapAsync(new PdfImageInfo(0, [], new Rect(0, 0, 1, 1))) == null && failures.Count == 1,
+                "An invalid image failed silently.");
+        }
+        finally { normalView.Unload(); normal.Close(); }
+    }
+
+    private static async Task BenchmarkImageScansAsync(string directory)
+    {
+        foreach (int imageCount in new[] { 200, 512 })
+        {
+            var content = new StringBuilder();
+            for (int index = 0; index < 20000; index++) content.Append("0 0 m 1 1 l S\n");
+            for (int index = 0; index < imageCount; index++)
+                content.Append($"q 2 0 0 2 {10 + index % 24 * 10} {10 + index / 24 * 10} cm /Im1 Do Q\n");
+            string path = Path.Combine(directory, $"scan-{imageCount}.pdf");
+            WritePdf(path, 0, pageContent: content.ToString());
+            var document = await PdfDocument.OpenAsync(path, null);
+            try
+            {
+                await document.GetTextLayoutAsync(0);
+                await document.GetImagesAsync(0);
+                var timings = new List<double>();
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    var watch = Stopwatch.StartNew();
+                    var candidates = await document.GetImagesAsync(0);
+                    watch.Stop();
+                    Require(candidates.Length == imageCount && candidates.All(image => !IsVisibilityResolved(image)),
+                        "The metadata scan resolved masks or lost candidates.");
+                    timings.Add(watch.Elapsed.TotalMilliseconds);
+                }
+                timings.Sort();
+                ScanBenchmarks.Add(new { images = imageCount, paths = 20000, warmScanMilliseconds = Math.Round(timings[1], 2) });
+            }
+            finally { document.Close(); }
+        }
+    }
+
+    private static async Task TestExtractionAsync(string path)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        try
+        {
+            var before = await document.RenderAsync(0, 600, 600, 0, null, false, WorkPriority.High);
+            var images = await GetVisibleImagesAsync(document);
+            Require(images.Length == 3 && images[1].ObjectPath.Length == 2, "Expected direct, nested and masked images.");
+            foreach (var image in images)
+            {
+                var bitmap = await document.GetImageBitmapAsync(image);
+                Require(bitmap is { PixelWidth: 600, PixelHeight: 300, IsFrozen: true }, "Image lost its original resolution.");
+                var pixels = Pixels(bitmap!);
+                if (image.ObjectPath[0] == 2)
+                {
+                    Require(pixels[(50 * 600 + 100) * 4 + 3] == 0, "Transparent pixels lost their mask.");
+                    Require(Math.Abs(pixels[(50 * 600 + 300) * 4 + 3] - 128) <= 1, "Partial transparency was changed.");
+                    Require(pixels[(50 * 600 + 500) * 4 + 3] == 255, "Opaque pixels were changed.");
+                    foreach (string extension in new[] { ".jpg", ".bmp" })
+                    {
+                        var opaqueEncoder = ImageEncoder(bitmap!, extension);
+                        var prepared = Pixels(opaqueEncoder.Frames[0]);
+                        int hiddenColors = 0;
+                        for (int offset = 0; offset < pixels.Length; offset += 4)
+                        {
+                            if (pixels[offset + 3] != 0) continue;
+                            if (pixels[offset] != 0 || pixels[offset + 1] != 0 || pixels[offset + 2] != 0) hiddenColors++;
+                            Require(prepared[offset] == 255 && prepared[offset + 1] == 255 &&
+                                prepared[offset + 2] == 255 && prepared[offset + 3] == 255,
+                                $"A PDF soft-mask pixel was not flattened to white for {extension}.");
+                        }
+                        Require(hiddenColors > 0, "The PDF fixture no longer exercises RGB hidden behind zero alpha.");
+                        using var opaqueStream = new MemoryStream();
+                        opaqueEncoder.Save(opaqueStream);
+                        opaqueStream.Position = 0;
+                        var opaqueResult = BitmapDecoder.Create(opaqueStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                        var decodedPixels = Pixels(opaqueResult);
+                        int sample = (50 * 600 + 100) * 4;
+                        Require(decodedPixels[sample] >= 250 && decodedPixels[sample + 1] >= 250 &&
+                            decodedPixels[sample + 2] >= 250 && decodedPixels[sample + 3] == 255,
+                            $"The encoded {extension} revealed hidden PDF pixels.");
+                    }
+                }
+                else
+                {
+                    int offset = (10 * 600 + 10) * 4;
+                    Require(pixels[offset] == 230 && pixels[offset + 1] == 120 &&
+                        pixels[offset + 2] == (10 * 600 + 10) % 256 && pixels[offset + 3] == 255,
+                        "Image pixels were resampled or recolored.");
+                }
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap!));
+                using var stream = new MemoryStream();
+                encoder.Save(stream);
+                stream.Position = 0;
+                var decoded = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                Require(pixels.SequenceEqual(Pixels(decoded)), "PNG round trip changed pixels or transparency.");
+            }
+            var restored = await GetVisibleImagesAsync(document);
+            Require(images.Zip(restored).All(pair => pair.First.Rect == pair.Second.Rect &&
+                pair.First.ObjectPath.SequenceEqual(pair.Second.ObjectPath)), "Extraction changed image bounds.");
+            var after = await document.RenderAsync(0, 600, 600, 0, null, false, WorkPriority.High);
+            Require(Pixels(before).SequenceEqual(Pixels(after)), "Extraction changed the rendered PDF page.");
+        }
+        finally { document.Close(); }
+    }
+
+    private static async Task TestClippedImagesAsync(string directory)
+    {
+        foreach (int rotation in new[] { 0, 90, 180, 270 })
+        {
+            string path = Path.Combine(directory, $"clipped-rotation-{rotation}.pdf");
+            WritePdf(path, rotation, pageContent: "q 110 50 30 120 re W n 0 120 -60 0 170 50 cm /Im1 Do Q\n",
+                splitColors: true, cropPage: true);
+            var document = await PdfDocument.OpenAsync(path, null);
+            try
+            {
+                var before = await document.RenderAsync(0, 600, 600, 0, null, false, WorkPriority.High);
+                var images = await GetVisibleImagesAsync(document);
+                Require(images.Length == 1, "The visible rotated image was lost.");
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    var bitmap = await document.GetImageBitmapAsync(images[0]);
+                    Require(bitmap is { PixelWidth: 600, PixelHeight: 300 }, "Clipped image lost its native dimensions.");
+                    var pixels = Pixels(bitmap!);
+                    int visible = 0;
+                    for (int offset = 0; offset < pixels.Length; offset += 4)
+                    {
+                        if (pixels[offset + 3] == 0) continue;
+                        visible++;
+                        Require(pixels[offset] == 0 && pixels[offset + 1] == 0 && pixels[offset + 2] == 255,
+                            "A color outside the visible clip appeared in the exported image.");
+                    }
+                    Require(visible == 90000, "Rotated clipping was mapped to the wrong pixels.");
+                }
+                var after = await document.RenderAsync(0, 600, 600, 0, null, false, WorkPriority.High);
+                Require(Pixels(before).SequenceEqual(Pixels(after)), "Isolated extraction altered the PDF page.");
+            }
+            finally { document.Close(); }
+        }
+
+        await CheckImageHitsAsync("hidden", "q 0 0 10 10 re W n 120 0 0 60 50 50 cm /Im1 Do Q\n",
+            0, null, new Point(100, 210));
+        await CheckImageHitsAsync("triangle", "q 50 50 m 170 50 l 50 110 l h W n 120 0 0 60 50 50 cm /Im1 Do Q\n",
+            1, new Point(70, 240), new Point(150, 200));
+        await CheckImageHitsAsync("parent-hidden", "q 0 0 10 10 re W n 2 0 0 2 100 120 cm /Fm1 Do Q\n",
+            0, null, new Point(130, 165));
+        await CheckImageHitsAsync("parent-clip", "q 120 120 20 30 re W n 2 0 0 2 100 120 cm /Fm1 Do Q\n",
+            1, new Point(130, 165), new Point(110, 165));
+        await CheckImageHitsAsync("form-bounds", "q 2 0 0 2 100 120 cm /Fm1 Do Q\n",
+            1, new Point(130, 165), new Point(200, 165), "q 60 0 0 15 0 0 cm /Im1 Do Q\n");
+
+        async Task CheckImageHitsAsync(string name, string content, int count, Point? visiblePoint, Point hiddenPoint,
+            string? formContent = null)
+        {
+            string path = Path.Combine(directory, name + ".pdf");
+            WritePdf(path, 0, pageContent: content, formContent: formContent);
+            var document = await PdfDocument.OpenAsync(path, null);
+            var view = new DocumentView();
+            try
+            {
+                var before = await document.RenderAsync(0, 600, 600, 0, null, false, WorkPriority.High);
+                var images = await GetVisibleImagesAsync(document);
+                Require(images.Length == count, $"Unexpected visible image count for {name}.");
+                var candidates = await document.GetImagesAsync(0);
+                Load(view, document);
+                typeof(DocumentView).GetField("_pageRects", PrivateInstance)!.SetValue(view,
+                    new Rect[] { new(0, 0, 300, 300) });
+                var cache = (Dictionary<int, PdfImageInfo[]>)typeof(DocumentView).GetField("_pageImages", PrivateInstance)!.GetValue(view)!;
+                cache[0] = candidates;
+                Require(await view.ImageAtPointAsync(hiddenPoint) == null, $"Invisible pixels were hit in {name}.");
+                var checkedRequests = VisibilityRequests(view).Values.ToArray();
+                Require(await view.ImageAtPointAsync(hiddenPoint) == null &&
+                    checkedRequests.SequenceEqual(VisibilityRequests(view).Values), $"A hidden hit was not cached in {name}.");
+                if (visiblePoint is { } point)
+                    Require(await view.ImageAtPointAsync(point) != null, $"Visible pixels were not hit in {name}.");
+                if (name == "parent-clip")
+                {
+                    var bitmap = await document.GetImageBitmapAsync(images[0]);
+                    Require(bitmap is { PixelWidth: 600, PixelHeight: 300 }, "Parent clip changed source dimensions.");
+                    var pixels = Pixels(bitmap!);
+                    Require(pixels[(100 * 600 + 100) * 4 + 3] == 0 &&
+                        pixels[(100 * 600 + 300) * 4 + 3] == 255 && pixels[(100 * 600 + 500) * 4 + 3] == 0,
+                        "The parent Form clipping path was not applied to extraction.");
+                }
+                var after = await document.RenderAsync(0, 600, 600, 0, null, false, WorkPriority.High);
+                Require(Pixels(before).SequenceEqual(Pixels(after)), $"Visibility probing altered {name}.");
+            }
+            finally { view.Unload(); document.Close(); }
+        }
+    }
+
+    private static async Task TestReloadAsync(string path)
+    {
+        var settings = AppSettings.Current;
+        var previous = (settings.TwoPage, settings.CoverPage, settings.Continuous, settings.RecentFiles);
+        settings.TwoPage = false;
+        settings.CoverPage = false;
+        settings.Continuous = true;
+        settings.RecentFiles = [];
+        settings.AddRecent(path);
+        var document = await PdfDocument.OpenAsync(path, null);
+        var window = new MainWindow();
+        window.Closing -= (CancelEventHandler)Delegate.CreateDelegate(typeof(CancelEventHandler), window,
+            typeof(MainWindow).GetMethod("OnClosing", PrivateInstance | BindingFlags.DeclaredOnly)!);
+        var panes = (ObservableCollection<DocumentPane>)typeof(MainWindow).GetField("_panes", PrivateInstance)!.GetValue(window)!;
+        try
+        {
+            var pane = (DocumentPane)typeof(MainWindow).GetMethod("CreatePane", PrivateInstance)!.Invoke(window, [document])!;
+            ((Panel)window.FindName("PaneHost")).Children.Add(pane);
+            panes.Add(pane);
+            pane.IsTwoPage = true;
+            pane.IsCoverPage = true;
+            pane.IsContinuous = false;
+            pane.IsHandTool = true;
+            pane.SetZoom(1.4);
+            pane.Rotate(3);
+            await ObserveAsyncVoid(() => Invoke(window, "ReloadPane", pane));
+            Require(!ReferenceEquals(panes[0], pane), "The reload did not replace its document pane.");
+            var reloadedView = (DocumentView)panes[0].FindName("View");
+            Require(panes[0].IsTwoPage && panes[0].IsCoverPage && !panes[0].IsContinuous && panes[0].IsHandTool &&
+                reloadedView.Rotation == 3 && reloadedView.ZoomMode == ZoomMode.Custom &&
+                Math.Abs(reloadedView.Zoom - 1.4) < 0.001, "Reload lost the current view state.");
+            Require(!settings.TwoPage && !settings.CoverPage && settings.Continuous,
+                "Reload changed the defaults for future documents.");
+        }
+        finally
+        {
+            foreach (var pane in panes) pane.Close();
+            document.Close();
+            window.Close();
+            (settings.TwoPage, settings.CoverPage, settings.Continuous, settings.RecentFiles) = previous;
+        }
+    }
+
+    private static async Task TestSelectionAsync(string path)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        var view = new DocumentView();
+        try
+        {
+            Load(view, document);
+            var images = await GetVisibleImagesAsync(document);
+            var layout = await document.GetTextLayoutAsync(0);
+            Point? textPoint = null;
+            for (int row = 0; row < 100 && textPoint == null; row++)
+                for (int column = 0; column < 100 && textPoint == null; column++)
+                {
+                    var point = new Point(column / 100.0, row / 100.0);
+                    if (layout.HitTestChar(point, nearest: false) >= 0) textPoint = point;
+                }
+            Require(textPoint != null, "Fixture text was not found.");
+            view.SelectImage(images[0]);
+            Invoke(view, "SelectWordAt", 0, textPoint!.Value);
+            Require(view.HasTextSelection && !view.HasImageSelection, "Word selection retained an image.");
+            view.SelectImage(images[0]);
+            Require(!view.HasTextSelection && view.HasImageSelection, "Image selection retained text.");
+            view.SelectAll();
+            Require(view.HasTextSelection && !view.HasImageSelection, "Select all retained an image.");
+            view.ClearSelection();
+            Require(!view.HasSelection, "Clear selection retained a selection.");
+
+            typeof(DocumentView).GetField("_pageRects", PrivateInstance)!.SetValue(view,
+                new Rect[] { new(-100, -210, 300, 300) });
+            var imageCache = (Dictionary<int, PdfImageInfo[]>)typeof(DocumentView)
+                .GetField("_pageImages", PrivateInstance)!.GetValue(view)!;
+            imageCache[0] = images;
+            for (int clickCount = 1; clickCount <= 3; clickCount++)
+            {
+                var down = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.MouseDownEvent };
+                typeof(MouseButtonEventArgs).GetProperty("ClickCount")!.SetValue(down, clickCount);
+                Invoke(view, "OnMouseLeftButtonDown", down);
+                await ObserveAsyncVoid(() => Invoke(view, "OnMouseLeftButtonUp", new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                    { RoutedEvent = Mouse.MouseUpEvent }));
+                Require(clickCount == 3 ? view.HasTextSelection && !view.HasImageSelection :
+                    !view.HasTextSelection && view.HasImageSelection, $"Unexpected selection after click {clickCount}.");
+            }
+            Require((await view.GetSelectedTextAsync())?.Trim() == "Hello world", "Triple click did not select page text.");
+        }
+        finally { view.Unload(); document.Close(); }
+    }
+
+    private static async Task TestContextMenuAsync(string path)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        DocumentPane? pane = null;
+        try
+        {
+            pane = new DocumentPane(document);
+            var view = (DocumentView)pane.FindName("View");
+            Load(view, document);
+            await document.GetTextLayoutAsync(0);
+            var images = await GetVisibleImagesAsync(document);
+            typeof(DocumentView).GetField("_pageRects", PrivateInstance)!.SetValue(view,
+                new Rect[] { new(0, 0, 300, 300) });
+            var cache = (Dictionary<int, PdfImageInfo[]>)typeof(DocumentView)
+                .GetField("_pageImages", PrivateInstance)!.GetValue(view)!;
+            cache[0] = images;
+            view.SelectAll();
+            await InvokeTask(pane, "UpdateContextMenu", new Point(100, 210));
+            Require(view.HasImageSelection && !view.HasTextSelection, "Right-clicking another image retained old text.");
+            Require(((MenuItem)pane.FindName("CopyMenuItem")).Header.Equals("Copy image") &&
+                ((MenuItem)pane.FindName("SaveImageMenuItem")).Visibility == Visibility.Visible,
+                "Image context actions were not shown.");
+
+            view.SelectAll();
+            var rectangles = (Dictionary<int, Rect[]>)typeof(DocumentView).GetField("_selRects", PrivateInstance)!.GetValue(view)!;
+            var textRectangle = rectangles[0][0];
+            var textPoint = new Point((textRectangle.Left + textRectangle.Width / 2) * 300,
+                (textRectangle.Top + textRectangle.Height / 2) * 300);
+            cache[0] = [images[0] with { Rect = new Rect(0, 0, 1, 1) }];
+            Require(view.IsPointInTextSelection(textPoint), "The selected text was not hit-tested.");
+            await InvokeTask(pane, "UpdateContextMenu", textPoint);
+            Require(view.HasTextSelection && !view.HasImageSelection &&
+                ((MenuItem)pane.FindName("SaveImageMenuItem")).Visibility == Visibility.Collapsed,
+                "Right-clicking selected text chose its background image.");
+            await InvokeTask(pane, "UpdateContextMenu", new object[] { null! });
+            Require(view.HasTextSelection && !view.HasImageSelection, "Keyboard context menu changed the text selection.");
+            view.SelectImage(images[0]);
+            await InvokeTask(pane, "UpdateContextMenu", new object[] { null! });
+            Require(ReferenceEquals(view.SelectedImage, images[0]) &&
+                ((MenuItem)pane.FindName("SaveImageMenuItem")).Visibility == Visibility.Visible,
+                "Keyboard context menu lost the selected image.");
+            cache[0] = images;
+            await InvokeTask(pane, "UpdateContextMenu", new Point(290, 290));
+            Require(!((MenuItem)pane.FindName("CopyMenuItem")).IsEnabled &&
+                ((MenuItem)pane.FindName("SaveImageMenuItem")).Visibility == Visibility.Collapsed,
+                "Right-clicking blank space retained the previous image actions.");
+        }
+        finally { pane?.Close(); document.Close(); }
+    }
+
+    private static async Task TestPreferenceDefaultsAsync(string path)
+    {
+        var settings = AppSettings.Current;
+        var previous = (settings.TwoPage, settings.CoverPage, settings.Continuous);
+        var document = await PdfDocument.OpenAsync(path, null);
+        var view = new DocumentView();
+        Window? dialog = null;
+        DocumentPane? newPane = null;
+        try
+        {
+            settings.TwoPage = false;
+            settings.CoverPage = false;
+            settings.Continuous = true;
+            Load(view, document);
+            view.IsContinuous = true;
+            int saved = 0, applied = 0;
+            Action apply = () =>
+            {
+                applied++;
+                view.IsTwoPage = settings.TwoPage;
+                view.IsCoverPage = settings.CoverPage;
+                view.IsContinuous = settings.Continuous;
+            };
+            dialog = (Window)Activator.CreateInstance(typeof(PreferencesDialog), PrivateInstance, null,
+                new object?[] { apply, (Action)(() => saved++) }, null)!;
+            Require(saved == 0 && applied == 0, "Opening preferences changed settings or the document.");
+            ((ComboBox)dialog.FindName("PageLayoutComboBox")).SelectedIndex = 1;
+            ((CheckBox)dialog.FindName("CoverPageCheckBox")).IsChecked = true;
+            ((CheckBox)dialog.FindName("ContinuousCheckBox")).IsChecked = false;
+            Require(saved == 3 && applied == 0 && !view.IsTwoPage && !view.IsCoverPage && view.IsContinuous,
+                "Changing defaults altered the existing document.");
+            newPane = new DocumentPane(await PdfDocument.OpenAsync(path, null));
+            Require(newPane.IsTwoPage && newPane.IsCoverPage && !newPane.IsContinuous,
+                "New documents did not receive the updated defaults.");
+            ((Button)dialog.FindName("ApplyPageDisplayButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Require(applied == 1 && saved == 3 && view.IsTwoPage && view.IsCoverPage && !view.IsContinuous,
+                "Explicitly applying defaults did not update the current document.");
+            dialog.Close();
+            dialog = (Window)Activator.CreateInstance(typeof(PreferencesDialog), PrivateInstance, null,
+                new object?[] { null, (Action)(() => saved++) }, null)!;
+            Require(!((Button)dialog.FindName("ApplyPageDisplayButton")).IsEnabled,
+                "Apply was enabled without a current document.");
+        }
+        finally
+        {
+            dialog?.Close();
+            newPane?.Close();
+            view.Unload();
+            document.Close();
+            (settings.TwoPage, settings.CoverPage, settings.Continuous) = previous;
+        }
+    }
+
+    private static async Task TestPreferenceLayoutAsync()
+    {
+        var settings = AppSettings.Current;
+        var previous = (settings.TwoPage, settings.HandToolSelectsText, settings.CoverPage, settings.Continuous);
+        Window? dialog = null;
+#pragma warning disable WPF0001
+        var previousTheme = Application.Current.ThemeMode;
+        Application.Current.ThemeMode = ThemeMode.Light;
+#pragma warning restore WPF0001
+        try
+        {
+            settings.TwoPage = false;
+            int saved = 0;
+            dialog = (Window)Activator.CreateInstance(typeof(PreferencesDialog), PrivateInstance, null,
+                new object?[] { (Action)(() => { }), (Action)(() => saved++) }, null)!;
+            dialog.ShowActivated = false;
+            dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+            dialog.Left = SystemParameters.WorkArea.Left + 20;
+            dialog.Top = SystemParameters.WorkArea.Top + 20;
+            dialog.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(dialog.ResizeMode == ResizeMode.CanResize && double.IsPositiveInfinity(dialog.MaxWidth) &&
+                double.IsPositiveInfinity(dialog.MaxHeight), "Preferences has a permanent size cap that prevents maximizing.");
+            var categories = (ListBox)dialog.FindName("CategoryList");
+            var scroll = (ScrollViewer)dialog.FindName("SettingsScroll");
+            var close = (Button)dialog.FindName("CloseButton");
+            ((Border)dialog.FindName("AssociationBadge")).Visibility = Visibility.Visible;
+            ((TextBlock)dialog.FindName("AssociationBadgeText")).Text = "Path changed";
+            ((Button)dialog.FindName("AssociationPrimaryButton")).Content = "Update";
+            ((Button)dialog.FindName("AssociationRemoveButton")).Visibility = Visibility.Visible;
+            foreach (var size in new[] { new Size(840, 560), new Size(740, 460), new Size(659, 380), new Size(640, 360) })
+            {
+                double requestedWidth = Math.Max(size.Width, dialog.MinWidth);
+                double requestedHeight = Math.Max(size.Height, dialog.MinHeight);
+                dialog.Width = requestedWidth;
+                dialog.Height = requestedHeight;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(Math.Abs(dialog.ActualWidth - requestedWidth) <= 1 && Math.Abs(dialog.ActualHeight - requestedHeight) <= 1,
+                    "Preferences unexpectedly changed the requested window size.");
+                for (int category = 0; category < 3; category++)
+                {
+                    categories.SelectedIndex = category;
+                    scroll.ScrollToTop();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var closeBounds = close.TransformToAncestor(dialog).TransformBounds(new Rect(new Point(), close.RenderSize));
+                    Require(closeBounds.Bottom <= dialog.ActualHeight && closeBounds.Right <= dialog.ActualWidth,
+                        "The Close button moved outside the window.");
+                    foreach (var text in VisualElements(scroll).OfType<TextBlock>().Where(text => text.IsVisible))
+                    {
+                        var bounds = text.TransformToAncestor(scroll).TransformBounds(new Rect(new Point(), text.RenderSize));
+                        Require(bounds.Left >= -1 && bounds.Right <= scroll.ActualWidth + 1,
+                            $"Text overflow at {size}: {text.Text}");
+                    }
+                }
+            }
+
+            double previousScrollMaxHeight = scroll.MaxHeight;
+            scroll.MaxHeight = 160;
+            categories.SelectedIndex = 0;
+            scroll.ScrollToBottom();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(scroll.VerticalOffset > 0, "The category scroll fixture did not overflow.");
+            categories.SelectedIndex = 1;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(scroll.VerticalOffset == 0, "Switching categories retained the previous scroll offset.");
+            scroll.MaxHeight = previousScrollMaxHeight;
+            var coverCard = (Border)dialog.FindName("CoverPageCard");
+            var cover = (CheckBox)dialog.FindName("CoverPageCheckBox");
+            var coverToggle = (IToggleProvider)new CheckBoxAutomationPeer(cover).GetPattern(PatternInterface.Toggle)!;
+            Require(!coverCard.IsEnabled && !cover.IsEnabled && coverCard.Opacity < 1,
+                "The disabled cover option did not dim its whole row.");
+            bool rejected = false;
+            try { coverToggle.Toggle(); }
+            catch (ElementNotEnabledException) { rejected = true; }
+            Require(rejected && saved == 0, "A disabled setting could be changed.");
+            ((ComboBox)dialog.FindName("PageLayoutComboBox")).SelectedIndex = 1;
+            Require(coverCard.IsEnabled && cover.IsEnabled && coverCard.Opacity == 1,
+                "The cover row did not re-enable after choosing two pages.");
+            foreach (string name in new[] { "HandToolSelectTextCheckBox", "CoverPageCheckBox", "ContinuousCheckBox" })
+            {
+                categories.SelectedIndex = name == "HandToolSelectTextCheckBox" ? 0 : 1;
+                var checkBox = (CheckBox)dialog.FindName(name);
+                checkBox.BringIntoView();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var parent = (Border)checkBox.Parent;
+                double contentWidth = parent.ActualWidth - parent.Padding.Left - parent.Padding.Right -
+                    parent.BorderThickness.Left - parent.BorderThickness.Right;
+                Require(Math.Abs(checkBox.ActualWidth - contentWidth) <= 1, $"{name} does not fill the padded setting row.");
+                var title = VisualElements(checkBox).OfType<TextBlock>().First(text => text.Text.Length > 5);
+                double titleInset = title.TranslatePoint(new Point(), parent).X;
+                double expectedTitleInset = parent.BorderThickness.Left + parent.Padding.Left + 32 + 4;
+                Require(Math.Abs(titleInset - expectedTitleInset) <= 2,
+                    $"{name} title is shifted: {titleInset}; expected {expectedTitleInset}.");
+                var indicator = (FrameworkElement)checkBox.Template.FindName("ControlBorderIconPresenter", checkBox);
+                var indicatorBounds = indicator.TransformToAncestor(parent).TransformBounds(new Rect(new Point(), indicator.RenderSize));
+                double rightInset = parent.ActualWidth - indicatorBounds.Right;
+                Require(rightInset >= 16 && rightInset <= 20, $"{name} indicator has incorrect right padding: {rightInset}.");
+                var point = title.TranslatePoint(new Point(title.ActualWidth / 2, title.ActualHeight / 2), dialog);
+                Require(HasAncestor(dialog.InputHitTest(point) as DependencyObject, checkBox),
+                    $"Clicking the label would not reach {name}.");
+                bool? wasChecked = checkBox.IsChecked;
+                int beforeSave = saved;
+                ((IToggleProvider)new CheckBoxAutomationPeer(checkBox).GetPattern(PatternInterface.Toggle)!).Toggle();
+                Require(checkBox.IsChecked != wasChecked && saved == beforeSave + 1,
+                    $"{name} did not toggle and persist exactly once.");
+            }
+
+            dialog.Width = 840;
+            dialog.Height = 560;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var restoredSize = new Size(dialog.ActualWidth, dialog.ActualHeight);
+            dialog.WindowState = WindowState.Maximized;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            AssertMaximizedBounds(dialog);
+            dialog.WindowState = WindowState.Minimized;
+            dialog.WindowState = WindowState.Maximized;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            AssertMaximizedBounds(dialog);
+            dialog.WindowState = WindowState.Normal;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(Math.Abs(dialog.ActualWidth - restoredSize.Width) <= 1 &&
+                Math.Abs(dialog.ActualHeight - restoredSize.Height) <= 1,
+                $"Maximizing changed the restored window size: {dialog.ActualWidth}x{dialog.ActualHeight}; expected {restoredSize}.");
+        }
+        finally
+        {
+            dialog?.Close();
+            (settings.TwoPage, settings.HandToolSelectsText, settings.CoverPage, settings.Continuous) = previous;
+#pragma warning disable WPF0001
+            Application.Current.ThemeMode = previousTheme;
+#pragma warning restore WPF0001
+        }
+    }
+
+    private static void AssertMaximizedBounds(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        var monitor = new NativeMonitorInfo { Size = Marshal.SizeOf<NativeMonitorInfo>() };
+        Require(GetMonitorInfo(MonitorFromWindow(handle, 2), ref monitor), "Cannot read monitor work area.");
+        var expected = monitor.Work;
+        Require(DwmGetWindowAttribute(handle, 9, out var actual, Marshal.SizeOf<NativeBounds>()) == 0,
+            "Cannot read visible window bounds.");
+        Require(Math.Abs(actual.Left - expected.Left) <= 1 && Math.Abs(actual.Top - expected.Top) <= 1 &&
+            Math.Abs(actual.Right - expected.Right) <= 1 && Math.Abs(actual.Bottom - expected.Bottom) <= 1,
+            $"Maximized preferences left a gap: {actual.Left},{actual.Top},{actual.Right},{actual.Bottom}; " +
+            $"expected {expected.Left},{expected.Top},{expected.Right},{expected.Bottom}.");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeBounds { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMonitorInfo { public int Size; public NativeBounds Monitor, Work; public uint Flags; }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr handle, int flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref NativeMonitorInfo info);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr handle, uint attribute, out NativeBounds bounds, int size);
+
+    private static IEnumerable<DependencyObject> VisualElements(DependencyObject root)
+    {
+        yield return root;
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            foreach (var child in VisualElements(VisualTreeHelper.GetChild(root, index))) yield return child;
+    }
+
+    private static bool HasAncestor(DependencyObject? child, DependencyObject ancestor)
+    {
+        while (child != null)
+        {
+            if (ReferenceEquals(child, ancestor)) return true;
+            child = child is Visual ? VisualTreeHelper.GetParent(child) : LogicalTreeHelper.GetParent(child);
+        }
+        return false;
+    }
+
+    private static async Task TestPendingReadAsync(string path, bool closeDocument)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        var replacement = closeDocument ? null : await PdfDocument.OpenAsync(path, null);
+        DocumentPane? pane = null;
+        using var releaseWorker = new ManualResetEventSlim(false);
+        Task? blocker = null;
+        try
+        {
+            pane = new DocumentPane(document);
+            var view = (DocumentView)pane.FindName("View");
+            var image = (await GetVisibleImagesAsync(document))[0];
+            view.SelectImage(image);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            blocker = PdfiumWorker.Run(() => { entered.SetResult(); releaseWorker.Wait(); }, WorkPriority.High);
+            await entered.Task;
+            var pending = view.GetImageBitmapAsync(image);
+            Task copy = Task.CompletedTask, save = Task.CompletedTask;
+            if (closeDocument)
+            {
+                copy = ObserveAsyncVoid(() => view.CopyImage(image));
+                save = ObserveAsyncVoid(() => Invoke(pane, "OnSaveImageClick", pane, new RoutedEventArgs(ButtonBase.ClickEvent)));
+                pane.Close();
+            }
+            else
+            {
+                Load(view, replacement!);
+            }
+            releaseWorker.Set();
+            Require(await pending == null, "A stale image escaped after closing or replacing its document.");
+            await Task.WhenAll(copy, save);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        }
+        finally
+        {
+            releaseWorker.Set();
+            if (blocker != null) await blocker;
+            pane?.Close();
+            document.Close();
+            replacement?.Close();
+        }
+    }
+
+    private static async Task TestCompletedReadAsync(string path)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        var view = new DocumentView();
+        try
+        {
+            Load(view, document);
+            var image = (await document.GetImagesAsync(0))[0];
+            var pending = view.GetImageBitmapAsync(image);
+            PdfiumWorker.Run(() => { }).GetAwaiter().GetResult();
+            view.Unload();
+            Require(await pending == null, "A completed worker result escaped after unloading the view.");
+        }
+        finally { view.Unload(); document.Close(); }
+    }
+
+    private static Task ObserveAsyncVoid(Action action)
+    {
+        var previous = SynchronizationContext.Current!;
+        var context = new CompletionContext(previous);
+        SynchronizationContext.SetSynchronizationContext(context);
+        try { action(); }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        return context.Completion.Task;
+    }
+
+    private sealed class CompletionContext(SynchronizationContext inner) : SynchronizationContext
+    {
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _operations;
+        public override void OperationStarted() => _operations++;
+        public override void OperationCompleted() { if (--_operations == 0) Completion.TrySetResult(); }
+        public override void Post(SendOrPostCallback callback, object? state) => inner.Post(callback, state);
+    }
+
+    private static void Load(DocumentView view, PdfDocument document) =>
+        view.Load(document, 0, ZoomMode.FitPage, 1, false, false, false);
+
+    private static void Invoke(object target, string method, params object[] arguments) =>
+        target.GetType().GetMethod(method, PrivateInstance)!.Invoke(target, arguments);
+
+    private static Task InvokeTask(object target, string method, params object[] arguments) =>
+        (Task)target.GetType().GetMethod(method, PrivateInstance)!.Invoke(target, arguments)!;
+
+    private static async Task<PdfImageInfo[]> GetVisibleImagesAsync(PdfDocument document)
+    {
+        var visible = new List<PdfImageInfo>();
+        foreach (var candidate in await document.GetImagesAsync(0))
+            if (await document.GetVisibleImageAsync(candidate) is { } image) visible.Add(image);
+        return [.. visible];
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static byte[] Pixels(BitmapSource bitmap)
+    {
+        var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+        int stride = converted.PixelWidth * 4;
+        var bytes = new byte[stride * converted.PixelHeight];
+        converted.CopyPixels(bytes, stride, 0);
+        return bytes;
+    }
+
+    private static void WritePdf(string path, int rotation, string? pageContent = null, string? formContent = null,
+        bool splitColors = false, bool cropPage = false, int sourceWidth = 600, int sourceHeight = 300)
+    {
+        var pixels = new byte[600 * 300 * 3];
+        var mask = new byte[600 * 300];
+        for (int index = 0; index < mask.Length; index++)
+        {
+            pixels[index * 3] = (byte)(index % 256);
+            pixels[index * 3 + 1] = 120;
+            pixels[index * 3 + 2] = 230;
+            if (splitColors)
+            {
+                pixels[index * 3] = index / 600 < 150 ? (byte)255 : (byte)0;
+                pixels[index * 3 + 1] = 0;
+                pixels[index * 3 + 2] = index / 600 < 150 ? (byte)0 : (byte)255;
+            }
+            mask[index] = index % 600 < 200 ? (byte)0 : index % 600 < 400 ? (byte)128 : (byte)255;
+        }
+        string imageDictionary = $"/Type /XObject /Subtype /Image /Width {sourceWidth} /Height {sourceHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode";
+        byte[] imageBytes = Compress(pixels);
+        string contents = pageContent ?? "q 120 0 0 60 50 50 cm /Im1 Do Q\nq 0 2 -2 0 190 130 cm /Fm1 Do Q\n" +
+            "q 40 0 0 40 210 30 cm /Masked Do Q\nBT /F1 18 Tf 50 260 Td (Hello world) Tj ET\n";
+        List<byte[]> objects =
+        [
+            Encoding.ASCII.GetBytes("<< /Type /Catalog /Pages 2 0 R >>"),
+            Encoding.ASCII.GetBytes("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            Encoding.ASCII.GetBytes($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Rotate {rotation} " +
+                (cropPage ? "/CropBox [25 25 275 275] " : "") +
+                "/Resources << /XObject << /Im1 4 0 R /Fm1 7 0 R /Masked 8 0 R >> /Font << /F1 6 0 R >> >> /Contents 5 0 R >>"),
+            StreamObject(imageDictionary, imageBytes),
+            StreamObject("", Encoding.ASCII.GetBytes(contents)),
+            Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            StreamObject("/Type /XObject /Subtype /Form /BBox [0 0 30 15] /Resources << /XObject << /Im1 4 0 R >> >>",
+                Encoding.ASCII.GetBytes(formContent ?? "q 30 0 0 15 0 0 cm /Im1 Do Q\n")),
+            StreamObject(imageDictionary + " /SMask 9 0 R", imageBytes),
+            StreamObject("/Type /XObject /Subtype /Image /Width 600 /Height 300 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", Compress(mask)),
+        ];
+        using var output = File.Create(path);
+        void Text(string text) => output.Write(Encoding.ASCII.GetBytes(text));
+        Text("%PDF-1.7\n");
+        var offsets = new List<long>();
+        for (int index = 0; index < objects.Count; index++)
+        {
+            offsets.Add(output.Position);
+            Text($"{index + 1} 0 obj\n");
+            output.Write(objects[index]);
+            Text("\nendobj\n");
+        }
+        long crossReference = output.Position;
+        Text($"xref\n0 {objects.Count + 1}\n0000000000 65535 f \n");
+        foreach (long offset in offsets) Text($"{offset:0000000000} 00000 n \n");
+        Text($"trailer\n<< /Size {objects.Count + 1} /Root 1 0 R >>\nstartxref\n{crossReference}\n%%EOF\n");
+    }
+
+    private static byte[] Compress(byte[] bytes)
+    {
+        using var output = new MemoryStream();
+        using (var zip = new ZLibStream(output, CompressionLevel.Fastest, leaveOpen: true)) zip.Write(bytes);
+        return output.ToArray();
+    }
+
+    private static byte[] StreamObject(string dictionary, byte[] bytes)
+    {
+        using var output = new MemoryStream();
+        output.Write(Encoding.ASCII.GetBytes($"<< {dictionary} /Length {bytes.Length} >>\nstream\n"));
+        output.Write(bytes);
+        output.Write(Encoding.ASCII.GetBytes("\nendstream"));
+        return output.ToArray();
+    }
+}

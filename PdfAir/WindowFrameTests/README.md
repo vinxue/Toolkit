@@ -19,6 +19,8 @@ Fluent, production caption hooks and full glass. It checks:
 
 - Maximized client bounds stay inside the current monitor's work area.
 - Restored windows are not constrained and retain their original bounds.
+- Shrinking the window and double-clicking its native caption requests a full redraw when maximizing.
+- WM_NCCALCSIZE preserves the WPF contract: WVR_REDRAW for nonzero wParam, zero otherwise.
 - Minimize/maximize restores the bounded client area.
 - Fullscreen bypasses the work-area constraint and covers the whole monitor.
 - Leaving fullscreen restores maximized state and the original topmost state.
@@ -33,5 +35,6 @@ on completion, including when an assertion fails.
 
 The tests do not change taskbar settings or certify live scrolling smoothness.
 Automatic taskbar reveal and the complete reader workflow still require manual
-validation. The client-area fix also changes WM_NCCALCSIZE redraw semantics;
-passing these checks does not establish a specific GPU/driver root cause.
+validation. The client-area constraint retains WindowChrome's WM_NCCALCSIZE
+redraw semantics; passing these checks does not establish a specific GPU/driver
+root cause.

@@ -282,6 +282,12 @@
         <Grid Grid.Row="2">
             <Grid x:Name="PaneHost" />
 
+            <ProgressBar x:Name="TabSwitchProgress" Height="2" VerticalAlignment="Top" Panel.ZIndex="1"
+                         IsHitTestVisible="False" Focusable="False" AutomationProperties.Name="Loading document"
+                         IsIndeterminate="{Binding IsNavigationLoading}"
+                         Visibility="{Binding IsNavigationLoading, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
+                         Foreground="{DynamicResource AccentFillColorDefaultBrush}" Background="Transparent" BorderThickness="0" />
+
             <ScrollViewer x:Name="WelcomePanel" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Focusable="False">
                 <StackPanel MaxWidth="780" Margin="36,36,36,44" VerticalAlignment="Top">

@@ -31,6 +31,9 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<DocumentPane> _panes = [];
     private readonly HashSet<string> _opening = new(StringComparer.OrdinalIgnoreCase);
     private DocumentPane? _active;
+    private DocumentPane? _pendingPane;
+    private CancellationTokenSource? _tabSwitchCancellation;
+    private Task _tabSwitchTask = Task.CompletedTask;
     private bool _updatingZoomBox;
     private bool _fullScreen;
     private bool _closing;
@@ -84,6 +87,7 @@ public partial class MainWindow : Window
         Activated += (_, _) => LastActive = this;
         Closed += (_, _) =>
         {
+            CancelTabSwitch();
             if (LastActive == this) LastActive = AllWindows.FirstOrDefault(w => w != this);
         };
         UpdateUi();
@@ -128,6 +132,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         _closing = true;
+        CancelTabSwitch();
         if (_fullScreen) ToggleFullScreen();
         var s = AppSettings.Current;
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
@@ -148,7 +153,7 @@ public partial class MainWindow : Window
         if (WindowFrame.TryConstrainMaximizedClient(hwnd, msg, lParam, _fullScreen))
         {
             handled = true;
-            return IntPtr.Zero;
+            return WindowFrame.GetNcCalcSizeResult(wParam);
         }
         if (msg == WM_MOUSEHWHEEL && _active is { } pane && pane.View.IsMouseOver)
         {
@@ -336,7 +341,8 @@ public partial class MainWindow : Window
             document.Close();
             return;
         }
-        bool wasActive = old == _active;
+        bool wasActive = old == _active || old == _pendingPane;
+        if (old == _pendingPane) CancelTabSwitch();
         var pane = CreatePane(document);
         var oldView = old.View;
         pane.View.Load(document, oldView.CurrentPage, oldView.ZoomMode, oldView.Zoom,
@@ -528,7 +534,8 @@ public partial class MainWindow : Window
     {
         int index = _panes.IndexOf(pane);
         if (index < 0) return;
-        bool wasActive = pane == _active;
+        bool wasActive = pane == _active || pane == _pendingPane;
+        if (pane == _active || pane == _pendingPane) CancelTabSwitch();
         pane.PropertyChanged -= OnPanePropertyChanged;
         pane.ReloadRequested -= OnPaneReloadRequested;
         PaneHost.Children.Remove(pane);
@@ -596,7 +603,85 @@ public partial class MainWindow : Window
 
     private void SetActive(DocumentPane? pane)
     {
+        if (_closing || (pane != null && !_panes.Contains(pane))) return;
+        if (pane != null && pane == _pendingPane) return;
+        CancelTabSwitch();
+        if (pane != null && pane != _active && pane.View.PageCount > 0 && pane.View.ViewportWidth > 0 &&
+            _active is { IsVisible: true } current && _panes.Contains(current) && current.View.Document != null)
+        {
+            var request = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            _tabSwitchCancellation = request;
+            _pendingPane = pane;
+            pane.Opacity = 0;
+            pane.IsHitTestVisible = false;
+            pane.Visibility = Visibility.Visible;
+            PaneHost.IsHitTestVisible = false;
+            Toolbar.IsHitTestVisible = false;
+            MenuButton.IsHitTestVisible = false;
+            TabSwitchProgress.DataContext = pane.View;
+            TabList.ScrollIntoView(pane);
+            _tabSwitchTask = PrepareTabAsync(pane, request);
+            return;
+        }
+        CommitActive(pane);
+    }
+
+    private async Task PrepareTabAsync(DocumentPane pane, CancellationTokenSource request)
+    {
+        try
+        {
+            try
+            {
+                do
+                {
+                    await Dispatcher.Yield(DispatcherPriority.Loaded);
+                    request.Token.ThrowIfCancellationRequested();
+                    pane.UpdateLayout();
+                    if (!await pane.View.PrepareForPresentationAsync(request.Token)) break;
+                    await Dispatcher.Yield(DispatcherPriority.Loaded);
+                    request.Token.ThrowIfCancellationRequested();
+                }
+                while (!pane.View.IsReadyForPresentation);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            if (!_closing && ReferenceEquals(_tabSwitchCancellation, request) &&
+                _panes.Contains(pane) && TabList.SelectedItem == pane)
+                CommitActive(pane);
+        }
+        finally
+        {
+            if (ReferenceEquals(_tabSwitchCancellation, request))
+            {
+                CancelTabSwitch();
+                TabList.SelectedItem = _active;
+            }
+            request.Dispose();
+        }
+    }
+
+    private void CancelTabSwitch()
+    {
+        var pending = _pendingPane;
+        _pendingPane = null;
+        var request = _tabSwitchCancellation;
+        _tabSwitchCancellation = null;
+        request?.Cancel();
+        if (pending != null)
+        {
+            if (pending != _active) pending.Visibility = Visibility.Collapsed;
+            pending.Opacity = 1;
+            pending.IsHitTestVisible = true;
+        }
+        PaneHost.IsHitTestVisible = true;
+        Toolbar.IsHitTestVisible = true;
+        MenuButton.IsHitTestVisible = true;
+        TabSwitchProgress.DataContext = null;
+    }
+
+    private void CommitActive(DocumentPane? pane)
+    {
         _active = pane;
+        CancelTabSwitch();
         foreach (var p in _panes) p.Visibility = p == pane ? Visibility.Visible : Visibility.Collapsed;
         if (pane != null) TabList.ScrollIntoView(pane);
         UpdateUi();
@@ -610,6 +695,8 @@ public partial class MainWindow : Window
     {
         int index = _panes.IndexOf(pane);
         if (index < 0) return;
+        bool wasActive = pane == _active || pane == _pendingPane;
+        if (wasActive) CancelTabSwitch();
         if (remember && !_closing)
         {
             var view = pane.View;
@@ -621,7 +708,6 @@ public partial class MainWindow : Window
             if (ClosedTabs.Count > MaxClosedTabs) ClosedTabs.RemoveAt(0);
             CommandManager.InvalidateRequerySuggested();
         }
-        bool wasActive = pane == _active;
         pane.PropertyChanged -= OnPanePropertyChanged;
         pane.ReloadRequested -= OnPaneReloadRequested;
         pane.Close();
@@ -692,9 +778,10 @@ public partial class MainWindow : Window
 
     private void CycleTab(int direction)
     {
-        if (_panes.Count == 0 || (_panes.Count == 1 && _active != null)) return;
-        int index = _active == null ? (direction < 0 ? _panes.Count - 1 : 0)
-            : (_panes.IndexOf(_active) + direction + _panes.Count) % _panes.Count;
+        var selected = _pendingPane ?? _active;
+        if (_panes.Count == 0 || (_panes.Count == 1 && selected != null)) return;
+        int index = selected == null ? (direction < 0 ? _panes.Count - 1 : 0)
+            : (_panes.IndexOf(selected) + direction + _panes.Count) % _panes.Count;
         Activate(_panes[index]);
     }
 
@@ -1209,11 +1296,13 @@ public partial class MainWindow : Window
         if (ctrl && key == Key.O) ShowOpenDialog();
         else if (ctrl && !shift && (key == Key.K || key == Key.OemComma)) ShowPreferences();
         else if (ctrl && shift && key == Key.T) _ = ReopenClosedTabAsync();
-        else if (ctrl && (key == Key.W || key == Key.F4) && pane != null) CloseTab(pane);
+        else if (ctrl && (key == Key.W || key == Key.F4) && pane != null) CloseTab(_pendingPane ?? pane);
         else if (ctrl && key == Key.Tab) CycleTab(shift ? -1 : 1);
         else if (ctrl && key == Key.PageUp) CycleTab(-1);
         else if (ctrl && key == Key.PageDown) CycleTab(1);
         else if (key == Key.F11) ToggleFullScreen();
+        else if (key == Key.Escape && _pendingPane != null && pane != null) Activate(pane);
+        else if (_pendingPane != null) handled = !(key == Key.F4 && mods == ModifierKeys.Alt);
         else if (key == Key.Escape && _fullScreen && !inText &&
                  !(pane?.IsSearchOpen ?? false) && !(pane?.HasSelection ?? false)) ToggleFullScreen();
         else if (pane == null) handled = false;

@@ -44,7 +44,11 @@ namespace PdfAir.Controls
         public static void RefreshFrame(IntPtr hwnd) =>
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
+        public static IntPtr GetNcCalcSizeResult(IntPtr wParam) =>
+            wParam == IntPtr.Zero ? IntPtr.Zero : new IntPtr(WVR_REDRAW);
+
         private const int WM_NCCALCSIZE = 0x0083;
+        private const int WVR_REDRAW = 0x0300;
         private const int MONITOR_DEFAULTTONEAREST = 2;
         private const uint ABM_GETAUTOHIDEBAREX = 0x000B;
         private const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004,

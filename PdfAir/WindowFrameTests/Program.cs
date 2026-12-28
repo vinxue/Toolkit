@@ -111,12 +111,16 @@ internal static class Program
         var fullscreen = new FullscreenWindowController();
         bool isFullscreen = false;
         int clamps = 0;
+        int redraws = 0;
         HwndSourceHook hook = (IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
         {
             if (WindowFrame.TryConstrainMaximizedClient(hwnd, message, lParam, isFullscreen))
             {
                 clamps++;
                 handled = true;
+                var result = WindowFrame.GetNcCalcSizeResult(wParam);
+                if (result == new IntPtr(0x0300)) redraws++;
+                return result;
             }
             return IntPtr.Zero;
         };
@@ -129,13 +133,16 @@ internal static class Program
         };
         try
         {
+            if (WindowFrame.GetNcCalcSizeResult(IntPtr.Zero) != IntPtr.Zero ||
+                WindowFrame.GetNcCalcSizeResult(new IntPtr(1)) != new IntPtr(0x0300))
+                throw new InvalidOperationException("WM_NCCALCSIZE did not preserve the native WPF redraw contract.");
             window.Show();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             var hwnd = new WindowInteropHelper(window).Handle;
             foreach (var monitor in monitors)
             {
                 window.WindowState = WindowState.Normal;
-                if (!SetWindowPos(hwnd, IntPtr.Zero, monitor.Left + 80, monitor.Top + 80, 1200, 800, 0x0014))
+                if (!SetWindowPos(hwnd, IntPtr.Zero, monitor.Left + 80, monitor.Top + 80, 480, 320, 0x0014))
                     throw new InvalidOperationException("Could not place the frame-test window.");
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 if (!GetWindowRect(hwnd, out var original)) throw new InvalidOperationException("Could not read restore bounds.");
@@ -143,8 +150,12 @@ internal static class Program
                 WindowFrame.RefreshFrame(hwnd);
                 if (clamps != before) throw new InvalidOperationException("Restored window was incorrectly constrained.");
 
-                window.WindowState = WindowState.Maximized;
+                int redrawsBefore = redraws;
+                int captionX = original.Left + 100, captionY = original.Top + 20;
+                SendMessage(hwnd, 0x00A3, new IntPtr(2), new IntPtr(unchecked((captionY << 16) | (captionX & 0xFFFF))));
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (window.WindowState != WindowState.Maximized || redraws <= redrawsBefore)
+                    throw new InvalidOperationException("Caption double-click did not maximize with a full redraw request.");
                 AssertFrameBounds(window, fullScreen: false);
                 if (clamps <= before) throw new InvalidOperationException("Maximized window did not invoke the frame constraint.");
                 IntPtr proposed = Marshal.AllocHGlobal(Marshal.SizeOf<FrameRect>());
@@ -186,8 +197,9 @@ internal static class Program
                 if (!GetWindowRect(hwnd, out var restored) || !FrameRectsMatch(original, restored, 1))
                     throw new InvalidOperationException("Maximize/fullscreen cycle changed the restored window bounds.");
             }
-            return new { passed = true, monitors = monitors.Count, clamps, productionCaptionHooks = true,
+            return new { passed = true, monitors = monitors.Count, clamps, redraws, productionCaptionHooks = true,
                 fullGlass = true, restoredBoundsPreserved = true, minimizeRestore = true, fullScreenRoundTrip = true,
+                shrinkThenCaptionDoubleClick = true, ncCalcSizeRedrawContract = true,
                 settingsLoading = true, taskbarConfigurationChanged = false };
         }
         finally
@@ -234,6 +246,8 @@ internal static class Program
     private static extern bool EnumDisplayMonitors(IntPtr device, IntPtr clip, MonitorCallback callback, IntPtr data);
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int left, int top, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out FrameRect bounds);
     [DllImport("user32.dll")]

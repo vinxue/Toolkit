@@ -149,6 +149,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private DrawingGroup? _navigationOverlayDrawing;
     private (int Page, double Fraction)? _navigationOrigin;
     private bool _navigationTargetResolved;
+    private bool _preparingPresentation;
     private long _navigationStarted;
 
     private readonly Dictionary<int, PdfLink[]> _links = [];
@@ -744,7 +745,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
-        CancelNavigation();
+        if (!_preparingPresentation) CancelNavigation();
         if (_drag == DragMode.Pan) Cursor = HandCursors.Grab(this);
         else if (_handTool) Cursor = HandCursors.Open(this);
         _debounceDetailNeeded = true;
@@ -847,6 +848,29 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         UpdateCurrentPage();
     }
 
+    internal bool IsReadyForPresentation => IsMeasureValid && IsArrangeValid && IsViewportSharp(out _);
+
+    internal async Task<bool> PrepareForPresentationAsync(CancellationToken cancellationToken)
+    {
+        CancelNavigation();
+        if (_doc == null || !IsVisible || cancellationToken.IsCancellationRequested) return false;
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _navigationCompletion = completion;
+        _navigationTargetResolved = true;
+        _preparingPresentation = true;
+        _navigationStarted = Environment.TickCount64;
+        _navigationTimer.Start();
+        _coalesceFlushTimer.Stop();
+        ScheduleRender();
+        UpdateNavigationPresentation();
+        try { return await completion.Task.WaitAsync(cancellationToken); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return false; }
+        finally
+        {
+            if (ReferenceEquals(_navigationCompletion, completion)) FinishNavigationPresentation(false);
+        }
+    }
+
     public Task NavigateAsync(PdfDestination destination) => NavigateAsync(destination, presentWhenReady: false);
 
     public async Task<bool> NavigateAsync(PdfDestination destination, bool presentWhenReady)
@@ -927,6 +951,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         _navigationOverlayDrawing = null;
         _navigationOrigin = null;
         _navigationTargetResolved = false;
+        _preparingPresentation = false;
         _navigationTimer.Stop();
         IsNavigationLoading = false;
         Cursor = _handTool || _spaceHeld ? HandCursors.Open(this) : null;
@@ -1632,7 +1657,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
         if (_doc == null || _spreads.Count == 0) return;
 
         var dpi = VisualTreeHelper.GetDpi(this);
-        var viewBounds = new Rect(RenderSize);
+        var viewBounds = new Rect(_viewport);
         foreach (var page in VisiblePages())
         {
             var r = _pageRects[page];

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>PdfAir.ImageSelectionTests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="../PdfAir/AppIcon.ico" Link="AppIcon.ico" />
+    <ProjectReference Include="../PdfAir/PdfAir.csproj"
+                      AdditionalProperties="OutDir=$(MSBuildThisFileDirectory)bin/$(Configuration)/reader/;UseAppHost=false" />
+  </ItemGroup>
+</Project>
