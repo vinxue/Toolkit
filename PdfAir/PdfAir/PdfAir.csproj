@@ -22,7 +22,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="bblanchon.PDFium.Win32" Version="161.0.8206" />
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="162.0.8230" />
   </ItemGroup>
 
   <ItemGroup>

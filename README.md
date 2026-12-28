@@ -21,9 +21,11 @@ Welcome to the Toolkit project! This project contains a collection of Windows ap
 | `HexViewer`     | The WPF version of BitViewer.                                             |
 | `ImgConverter`  | An image conversion tool supporting multiple image formats.               |
 | `KbSim`         | A keyboard simulator application.                                         |
+| `Luma`          | A lightweight Windows app launcher.                                       |
 | `Memo`          | An audio recording application supporting microphone and system audio.    |
 | `Nexus`         | A multi-site web workspace application.                                   |
 | `PCIe`          | An application to calculate PCIe address.                                 |
+| `PdfAir`        | A fast, lightweight native PDF viewer.                                    |
 | `PdfForge`      | A PDF processing toolkit.                                                 |
 | `PdfKit`        | A lightweight PDF toolkit.                                                |
 | `SecKit`        | An application for AES encryption/decryption, Base64, and hash computing. |
@@ -37,12 +39,12 @@ Welcome to the Toolkit project! This project contains a collection of Windows ap
 
 #### Linux Tools
 
-| Tool            | Description                                                           |
-|-----------------|-----------------------------------------------------------------------|
-| `aes_dec`       | AES decryption tool.                                                  |
-| `Checksum`      | Checksum calculation tool.                                            |
-| `Crc32`         | CRC32 checksum tool.                                                  |
-| `ecdsa_verify`  | ECDSA signature verification tool.                                    |
+| Tool            | Description                                                               |
+|-----------------|---------------------------------------------------------------------------|
+| `aes_dec`       | AES decryption tool.                                                      |
+| `Checksum`      | Checksum calculation tool.                                                |
+| `Crc32`         | CRC32 checksum tool.                                                      |
+| `ecdsa_verify`  | ECDSA signature verification tool.                                        |
 
 #### Python Scripts
 

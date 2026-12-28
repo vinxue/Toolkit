@@ -14,8 +14,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="itext" Version="9.7.0" />
-    <PackageReference Include="itext.bouncy-castle-adapter" Version="9.7.0" />
+    <PackageReference Include="itext" Version="9.8.2" />
+    <PackageReference Include="itext.bouncy-castle-adapter" Version="9.8.2" />
   </ItemGroup>
 
   <ItemGroup>

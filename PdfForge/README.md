@@ -1,8 +1,8 @@
 # PdfForge
 
-A desktop PDF toolkit built with WPF (.NET 8) and [iText 9](https://itextpdf.com/). Provides the most common PDF operations in a clean, modern interface — no cloud upload required, everything runs locally.
+A desktop PDF toolkit built with WPF (.NET 10) and [iText 9](https://itextpdf.com/). Provides the most common PDF operations in a clean, modern interface — no cloud upload required, everything runs locally.
 
-![Platform](https://img.shields.io/badge/platform-Windows-blue) ![Framework](https://img.shields.io/badge/.NET-8-purple) ![License](https://img.shields.io/badge/license-AGPL--3.0-red)
+![Platform](https://img.shields.io/badge/platform-Windows-blue) ![Framework](https://img.shields.io/badge/.NET-10-purple) ![License](https://img.shields.io/badge/license-AGPL--3.0-red)
 
 ---
 
@@ -51,15 +51,15 @@ Language is auto-detected from the system locale on startup.
 ## Requirements
 
 - Windows 10 / 11
-- [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
+- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 
 ---
 
 ## Getting Started
 
 1. Clone or download the repository.
-2. Open `PdfForge.sln` in Visual Studio 2022 or later.
-3. Restore NuGet packages (`itext 9.6.0`, `itext.bouncy-castle-adapter 9.6.0`).
+2. Open `PdfForge.sln` in Visual Studio with .NET 10 support (or build with the .NET 10 SDK).
+3. Restore NuGet packages (`itext 9.8.2`, `itext.bouncy-castle-adapter 9.8.2`).
 4. Build and run (`Debug` or `Release`).
 
 ---
