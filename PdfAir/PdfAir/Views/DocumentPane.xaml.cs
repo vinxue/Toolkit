@@ -156,7 +156,7 @@ public partial class DocumentPane : UserControl, INotifyPropertyChanged
         // Skip the scrolls caused by restoring the last-read page on open.
         Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => _indicatorReady = true);
 
-        _searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _searchDelay = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(120) };
         _searchDelay.Tick += (_, _) =>
         {
             _searchDelay.Stop();

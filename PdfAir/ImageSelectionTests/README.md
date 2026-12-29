@@ -15,6 +15,9 @@ an injected save action instead of writing user settings.
 
 Checks cover:
 
+- Selected-word and typed searches through both search boxes, with informational timings for full words and 6,000 common-prefix matches.
+- Input replacing a query during result publication, without waiting for or retaining all old results.
+- Batched search results preserving document order, the selected match and next/previous navigation, including the 10,000-result cap when searching from a later page.
 - Existing PDF tabs preparing an exact-resolution viewport before replacing the old content, without changing reading position or navigation history.
 - Rapid tab cycling, returning to the current tab, removing the pending tab, and releasing inactive page caches.
 - Render failure and both presentation and overall deadline expiry allowing entry to the latest requested tab, while obsolete requests never commit and timeout fallback preserves ongoing rendering.
@@ -56,6 +59,10 @@ interoperability, native save-dialog interactions, or physical cross-monitor DPI
 `scanBenchmarks` reports median warm-page scan times from three runs for 200 and
 512 images plus 20,000 paths. Timing is informational, not a machine-dependent
 pass/fail threshold. Registration commands are not executed by these tests.
+
+`searchBenchmarks` separates native matching, selected-word search, typed-search
+latency, common-prefix publication and input-dispatch gaps. Timings are diagnostic;
+the cancellation and result-correctness assertions do not depend on machine speed.
 
 `GetImagesAsync` returns bounding-box candidates, not confirmed visible images.
 Call `GetVisibleImageAsync` or the view's `ImageAtPointAsync` before selection;

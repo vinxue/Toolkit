@@ -40,6 +40,7 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
     private const int MaxPendingTileRenders = 3;
     private const int MaxLinksCachePages = 64;
     private const int MaxSearchResults = 10000;
+    private const int SearchPublishBatchSize = 128;
 
     private static readonly Brush ShadowBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x16, 0, 0, 0)));
     private static readonly Brush ShadowBrush2 = Freeze(new SolidColorBrush(Color.FromArgb(0x0C, 0, 0, 0)));
@@ -2456,22 +2457,42 @@ public sealed class DocumentView : FrameworkElement, IScrollInfo
 
                 int insertAt = 0;
                 while (insertAt < _hits.Count && _hits[insertAt].Page < page) insertAt++;
-                bool first = _currentHit < 0;
-                _publishingSearchResults = true;
-                try
+                var pageHits = new List<SearchMatch>(matches.Count);
+                _hitsByPage[page] = pageHits;
+                long publishStarted = Stopwatch.GetTimestamp();
+                for (int index = 0; index < matches.Count;)
                 {
-                    for (int index = 0; index < matches.Count; index++) _hits.Insert(insertAt + index, matches[index]);
-                    _hitsByPage[page] = matches;
-                    if (first) _currentHit = insertAt;
-                    else if (insertAt <= _currentHit) _currentHit += matches.Count;
+                    int batchCount = Math.Min(SearchPublishBatchSize, matches.Count - index);
+                    bool first = _currentHit < 0;
+                    _publishingSearchResults = true;
+                    try
+                    {
+                        for (int offset = 0; offset < batchCount; offset++)
+                        {
+                            var match = matches[index + offset];
+                            _hits.Insert(insertAt + index + offset, match);
+                            pageHits.Add(match);
+                        }
+                        if (first) _currentHit = insertAt + index;
+                        else if (insertAt + index <= _currentHit) _currentHit += batchCount;
+                    }
+                    finally
+                    {
+                        _publishingSearchResults = false;
+                    }
+                    index += batchCount;
+                    if (!first && index < matches.Count && Stopwatch.GetElapsedTime(publishStarted).TotalMilliseconds < 8)
+                        continue;
+                    if (first) ShowCurrentHit();
+                    InvalidateOverlay();
+                    SearchChanged?.Invoke(this, EventArgs.Empty);
+                    if (index < matches.Count)
+                    {
+                        await Dispatcher.Yield(DispatcherPriority.Background);
+                        if (token.IsCancellationRequested || doc != _doc) return;
+                        publishStarted = Stopwatch.GetTimestamp();
+                    }
                 }
-                finally
-                {
-                    _publishingSearchResults = false;
-                }
-                if (first) ShowCurrentHit();
-                InvalidateOverlay();
-                SearchChanged?.Invoke(this, EventArgs.Empty);
                 if (SearchResultsTruncated) break;
             }
         }

@@ -29,6 +29,7 @@ internal static class Program
 {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly List<object> ScanBenchmarks = [];
+    private static readonly List<object> SearchBenchmarks = [];
 
     [STAThread]
     private static int Main()
@@ -74,6 +75,8 @@ internal static class Program
                 cachedTilesAfterViewportResize = true,
                 viewportPresentationCancellation = true,
                 stableTabSwitching = true,
+                searchBenchmarks = SearchBenchmarks,
+                responsiveSearchPublication = true,
             }, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
         }
@@ -94,6 +97,7 @@ internal static class Program
             TestImageEncoders();
             string path = Path.Combine(directory, "images.pdf");
             WritePdf(path, rotation: 0);
+            await BenchmarkSearchInputAsync(directory);
             await TestViewportPresentationAsync(path);
             await TestTabSwitchingAsync(path);
             await TestCachedViewportResizeAsync(directory);
@@ -123,6 +127,164 @@ internal static class Program
             await PdfiumWorker.Run(() => { });
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    private static async Task BenchmarkSearchInputAsync(string directory)
+    {
+        string path = Path.Combine(directory, "search-input.pdf");
+        var content = new StringBuilder("BT /F1 1 Tf\n");
+        for (int row = 0; row < 120; row++)
+            content.Append($"1 0 0 1 10 {290 - row * 2} Tm ({string.Concat(Enumerable.Repeat("a ", 50))}) Tj\n");
+        content.Append("/F1 18 Tf 1 0 0 1 100 20 Tm (Needle) Tj ET\n");
+        WritePdf(path, 0, pageContent: content.ToString());
+        var document = await PdfDocument.OpenAsync(path, null);
+        DocumentPane? pane = null;
+        var window = new Window { Width = 1000, Height = 700, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            await document.GetTextLayoutAsync(0);
+            var clock = Stopwatch.StartNew();
+            var complete = await document.SearchPageAsync(0, "Needle", false, false, CancellationToken.None);
+            double fullWordMs = clock.Elapsed.TotalMilliseconds;
+            clock.Restart();
+            var common = await document.SearchPageAsync(0, "a", false, false, CancellationToken.None);
+            double commonMs = clock.Elapsed.TotalMilliseconds;
+            Require(complete.Count == 1 && common.Count >= 5000, "The search input fixture did not produce the expected matches.");
+            SearchBenchmarks.Add(new { nativeFullWordMs = fullWordMs, nativeCommonPrefixMs = commonMs, commonMatches = common.Count });
+
+            pane = new DocumentPane(document);
+            var view = (DocumentView)pane.FindName("View");
+            window.Content = pane;
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            foreach (bool sidebar in new[] { false, true })
+            {
+                var box = (TextBox)pane.FindName(sidebar ? "SidebarSearchBox" : "SearchBox");
+                box.Clear();
+                pane.CloseSearch();
+                var word = complete[0].Rects[0];
+                Invoke(view, "SelectWordAt", 0, new Point(word.Left + word.Width / 2, word.Top + word.Height / 2));
+                Require(view.HasTextSelection, "The selected-word search fixture did not select its word.");
+                double selectedWordMs = await MeasureSearchAsync(() => pane.ShowSearch(sidebar), 1);
+                Require(box.Text == "Needle", "Opening search did not use the selected word.");
+                view.ClearSelection();
+                box.Clear();
+                double typedMs = await MeasureSearchAsync(() => box.Text = "Needle", 1);
+                double maxInputGapMs = 0;
+                var inputClock = Stopwatch.StartNew();
+                double lastTick = 0;
+                var timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
+                timer.Tick += (_, _) =>
+                {
+                    double now = inputClock.Elapsed.TotalMilliseconds;
+                    maxInputGapMs = Math.Max(maxInputGapMs, now - lastTick);
+                    lastTick = now;
+                };
+                timer.Start();
+                double commonUiMs;
+                try
+                {
+                    commonUiMs = await MeasureSearchAsync(() => { box.Text = "a"; Invoke(pane, "RunSearch"); }, common.Count);
+                    Require(view.SearchResults.Select(match => (match.CharIndex, match.Length))
+                        .SequenceEqual(common.Select(match => (match.CharIndex, match.Length))),
+                        "Batched publication changed search results or their order.");
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    maxInputGapMs = Math.Max(maxInputGapMs, inputClock.Elapsed.TotalMilliseconds - lastTick);
+                }
+                finally { timer.Stop(); }
+                clock.Restart();
+                box.Text = "Needle";
+                double clearMatchesMs = clock.Elapsed.TotalMilliseconds;
+                int interruptedAfterMatches = -1;
+                bool replacementQueued = false;
+                EventHandler replacePrefix = (_, _) =>
+                {
+                    if (replacementQueued || !view.IsSearching || view.SearchMatchCount == 0) return;
+                    replacementQueued = true;
+                    pane.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                    {
+                        interruptedAfterMatches = view.SearchMatchCount;
+                        box.Text = "Needle";
+                        Invoke(pane, "RunSearch");
+                    });
+                };
+                view.SearchChanged += replacePrefix;
+                try
+                {
+                    await MeasureSearchAsync(() => { box.Text = "a"; Invoke(pane, "RunSearch"); }, 1);
+                }
+                finally { view.SearchChanged -= replacePrefix; }
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(interruptedAfterMatches > 0 && interruptedAfterMatches < common.Count,
+                    "New input had to wait for every old prefix match to be published.");
+                Require(view.SearchMatchCount == 1 && view.CurrentSearchMatch?.CharIndex == complete[0].CharIndex &&
+                    !view.SearchResultsTruncated && !view.SearchFailed,
+                    "Old prefix results leaked into the replacement query.");
+                pane.CloseSearch();
+                SearchBenchmarks.Add(new { sidebar, selectedWordMs, typedMs, commonUiMs, maxInputGapMs, clearMatchesMs, interruptedAfterMatches });
+            }
+
+            async Task<double> MeasureSearchAsync(Action start, int expectedMatches)
+            {
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                EventHandler changed = (_, _) =>
+                {
+                    if (!view.IsSearching && view.SearchMatchCount == expectedMatches) finished.TrySetResult();
+                    else if (view.SearchFailed) finished.TrySetException(new InvalidOperationException("Search failed."));
+                };
+                view.SearchChanged += changed;
+                var watch = Stopwatch.StartNew();
+                try
+                {
+                    start();
+                    await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    return watch.Elapsed.TotalMilliseconds;
+                }
+                finally { view.SearchChanged -= changed; }
+            }
+        }
+        finally { pane?.Close(); window.Close(); document.Close(); }
+        await TestSearchResultOrderingAsync(directory, content.ToString());
+    }
+
+    private static async Task TestSearchResultOrderingAsync(string directory, string content)
+    {
+        string path = Path.Combine(directory, "search-order.pdf");
+        WritePdf(path, 0, pageContent: content, pageCount: 2);
+        var document = await PdfDocument.OpenAsync(path, null);
+        var view = new DocumentView();
+        try
+        {
+            view.Load(document, 1, ZoomMode.FitPage, 1, false, false, true);
+            var size = new Size(800, 600);
+            view.Measure(size);
+            view.Arrange(new Rect(size));
+            Require(view.CurrentPage == 1, "The cross-page search did not start on the last page.");
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            EventHandler changed = (_, _) =>
+            {
+                if (!view.IsSearching && view.SearchMatchCount > 0) finished.TrySetResult();
+            };
+            view.SearchChanged += changed;
+            try
+            {
+                view.Search("a", false, false);
+                await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            finally { view.SearchChanged -= changed; }
+            Require(view.SearchMatchCount == 10000 && view.SearchResultsTruncated && !view.SearchFailed,
+                "Batched cross-page search changed the result limit.");
+            Require(view.SearchResults.Select(match => (match.Page, match.CharIndex))
+                .SequenceEqual(view.SearchResults.OrderBy(match => match.Page).ThenBy(match => match.CharIndex)
+                    .Select(match => (match.Page, match.CharIndex))), "Cross-page results are not in document order.");
+            Require(view.CurrentSearchMatch?.Page == 1 && view.SearchCurrentIndex == 4000,
+                "Inserting earlier-page batches changed the selected match.");
+            var selected = view.CurrentSearchMatch;
+            view.FindNext();
+            view.FindPrevious();
+            Require(ReferenceEquals(view.CurrentSearchMatch, selected), "Next/previous navigation lost the selected match.");
+        }
+        finally { view.Unload(); document.Close(); }
     }
 
     private static async Task TestTabSwitchingAsync(string path)
@@ -1378,7 +1540,7 @@ internal static class Program
     }
 
     private static void WritePdf(string path, int rotation, string? pageContent = null, string? formContent = null,
-        bool splitColors = false, bool cropPage = false, int sourceWidth = 600, int sourceHeight = 300)
+        bool splitColors = false, bool cropPage = false, int sourceWidth = 600, int sourceHeight = 300, int pageCount = 1)
     {
         var pixels = new byte[600 * 300 * 3];
         var mask = new byte[600 * 300];
@@ -1414,6 +1576,16 @@ internal static class Program
             StreamObject(imageDictionary + " /SMask 9 0 R", imageBytes),
             StreamObject("/Type /XObject /Subtype /Image /Width 600 /Height 300 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", Compress(mask)),
         ];
+        if (pageCount > 1)
+        {
+            var pages = new List<string> { "3 0 R" };
+            for (int index = 1; index < pageCount; index++)
+            {
+                pages.Add($"{objects.Count + 1} 0 R");
+                objects.Add(objects[2]);
+            }
+            objects[1] = Encoding.ASCII.GetBytes($"<< /Type /Pages /Kids [{string.Join(" ", pages)}] /Count {pageCount} >>");
+        }
         using var output = File.Create(path);
         void Text(string text) => output.Write(Encoding.ASCII.GetBytes(text));
         Text("%PDF-1.7\n");
