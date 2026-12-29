@@ -491,7 +491,7 @@
                                 </Border>
                             </StackPanel>
                         </Button>
-                        <Rectangle x:Name="EmptyDropStroke" RadiusX="10" RadiusY="10" IsHitTestVisible="False"
+                        <Rectangle x:Name="EmptyDropStroke" RadiusX="8" RadiusY="8" IsHitTestVisible="False"
                                    Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
                                    StrokeThickness="1.25" StrokeDashArray="5 4" />
                     </Grid>

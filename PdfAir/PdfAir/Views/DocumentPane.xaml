@@ -199,6 +199,20 @@
                       MouseLeftButtonUp="OnOutlineItemClick"
                       KeyDown="OnOutlineKeyDown">
                 <TreeView.Resources>
+                    <controls:OutlineFocusHeightConverter x:Key="OutlineFocusHeight" />
+                    <Style x:Key="OutlineFocusVisual" TargetType="Control" BasedOn="{StaticResource DefaultCollectionFocusVisualStyle}">
+                        <Setter Property="VerticalAlignment" Value="Top" />
+                        <Setter Property="Margin" Value="0,1,0,0" />
+                        <Setter Property="Height">
+                            <Setter.Value>
+                                <MultiBinding Converter="{StaticResource OutlineFocusHeight}">
+                                    <Binding Path="AdornedElement" RelativeSource="{RelativeSource AncestorType={x:Type Adorner}}" />
+                                    <Binding Path="AdornedElement.ActualWidth" RelativeSource="{RelativeSource AncestorType={x:Type Adorner}}" />
+                                    <Binding Path="AdornedElement.ActualHeight" RelativeSource="{RelativeSource AncestorType={x:Type Adorner}}" />
+                                </MultiBinding>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
                     <Style x:Key="OutlineExpander" TargetType="ToggleButton">
                         <Setter Property="Focusable" Value="False" />
                         <Setter Property="Template">
@@ -232,13 +246,15 @@
                     </Style>
                     <!-- Edge-style rows: full-width highlight, wrapped titles, no horizontal scrolling. -->
                     <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                        <Setter Property="Margin" Value="0" />
+                        <Setter Property="FocusVisualStyle" Value="{StaticResource OutlineFocusVisual}" />
                         <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
                         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="TreeViewItem">
                                     <StackPanel>
-                                        <Border x:Name="Bd" CornerRadius="4" Padding="0,4" Margin="0,1" Background="Transparent">
+                                        <Border x:Name="PART_Header" CornerRadius="4" Padding="0,4" Margin="0,1" Background="Transparent">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="26" />
@@ -263,11 +279,11 @@
                                         <Trigger Property="HasItems" Value="False">
                                             <Setter TargetName="Expander" Property="Visibility" Value="Hidden" />
                                         </Trigger>
-                                        <Trigger SourceName="Bd" Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                        <Trigger SourceName="PART_Header" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="PART_Header" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                                            <Setter TargetName="PART_Header" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
                                         </Trigger>
                                         <DataTrigger Binding="{Binding IsCurrent}" Value="True">
                                             <Setter TargetName="CurrentMark" Property="Visibility" Value="Visible" />

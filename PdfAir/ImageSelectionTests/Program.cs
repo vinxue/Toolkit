@@ -13,6 +13,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -30,6 +31,7 @@ internal static class Program
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly List<object> ScanBenchmarks = [];
     private static readonly List<object> SearchBenchmarks = [];
+    private static readonly List<object> OutlineFocusChecks = [];
 
     [STAThread]
     private static int Main()
@@ -77,6 +79,7 @@ internal static class Program
                 stableTabSwitching = true,
                 searchBenchmarks = SearchBenchmarks,
                 responsiveSearchPublication = true,
+                outlineFocusChecks = OutlineFocusChecks,
             }, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
         }
@@ -100,6 +103,7 @@ internal static class Program
             await BenchmarkSearchInputAsync(directory);
             await TestViewportPresentationAsync(path);
             await TestTabSwitchingAsync(path);
+            await TestOutlineFocusAsync(path);
             await TestCachedViewportResizeAsync(directory);
             await TestWelcomeHitTargetsAsync(path);
             await TestExtractionAsync(path);
@@ -126,6 +130,108 @@ internal static class Program
         {
             await PdfiumWorker.Run(() => { });
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task TestOutlineFocusAsync(string path)
+    {
+        var document = await PdfDocument.OpenAsync(path, null);
+        var pane = new DocumentPane(document);
+        var decorator = new AdornerDecorator { Child = pane };
+        var surface = new Border { Child = decorator };
+        surface.SetResourceReference(Border.BackgroundProperty, "SolidBackgroundFillColorBaseBrush");
+        var window = new Window { Content = surface, Width = 900, Height = 600, ShowActivated = false, ShowInTaskbar = false };
+        var navigation = typeof(KeyboardNavigation).GetProperty("Current", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var cues = typeof(KeyboardNavigation).GetProperty("AlwaysShowFocusVisual", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var oldCues = cues.GetValue(null);
+#pragma warning disable WPF0001
+        var previousTheme = Application.Current.ThemeMode;
+#pragma warning restore WPF0001
+        try
+        {
+            window.Show();
+            await PdfiumWorker.Run(() => { }, WorkPriority.Low);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var chapter = new OutlineNode
+            {
+                Title = "A chapter with a long title that wraps across several lines",
+                IsExpanded = true,
+                IsCurrent = true,
+                Children = [new OutlineNode { Title = "Section one" }, new OutlineNode { Title = "Section two" }, new OutlineNode { Title = "Section three" }],
+            };
+            var tree = (TreeView)pane.FindName("OutlineTree");
+            typeof(DocumentPane).GetField("_outline", PrivateInstance)!.SetValue(pane, new List<OutlineNode> { chapter });
+            typeof(DocumentPane).GetField("_showOutline", PrivateInstance)!.SetValue(pane, true);
+            tree.ItemsSource = new[] { chapter };
+            Invoke(pane, "UpdateSidebarTab");
+            cues.SetValue(null, true);
+#pragma warning disable WPF0001
+            foreach (var theme in new[] { ThemeMode.Light, ThemeMode.Dark })
+            {
+                Application.Current.ThemeMode = theme;
+#pragma warning restore WPF0001
+                tree.Width = double.NaN;
+                window.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var parent = (TreeViewItem)tree.ItemContainerGenerator.ContainerFromIndex(0);
+                Require(parent.Margin == new Thickness(0), "The outline inherited extra Fluent item spacing.");
+                Invoke(navigation, "ShowFocusVisual", parent);
+                window.UpdateLayout();
+                CheckFocus(parent);
+                tree.Width = 160;
+                window.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var rectangle = CheckFocus(parent);
+                var header = (FrameworkElement)parent.Template.FindName("PART_Header", parent);
+                Require(parent.ActualHeight > header.ActualHeight + 40, "The expanded focus fixture has no visible children.");
+                Require(((FrameworkElement)parent.Template.FindName("CurrentMark", parent)).Visibility == Visibility.Visible,
+                    "The current chapter indicator was lost.");
+                var bitmap = new RenderTargetBitmap((int)Math.Ceiling(decorator.ActualWidth), (int)Math.Ceiling(decorator.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(surface);
+                string capture = Path.Combine(Path.GetTempPath(), $"PdfAir-outline-focus-{theme}-{Guid.NewGuid():N}.png");
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(new CroppedBitmap(bitmap, new Int32Rect(0, 0, 230, Math.Min(420, bitmap.PixelHeight)))));
+                using (var output = File.Create(capture)) encoder.Save(output);
+                OutlineFocusChecks.Add(new { theme = theme.ToString(), headerHeight = header.ActualHeight,
+                    focusHeight = rectangle.ActualHeight, expandedHeight = parent.ActualHeight, capture });
+                var child = (TreeViewItem)parent.ItemContainerGenerator.ContainerFromIndex(0);
+                Invoke(navigation, "ShowFocusVisual", child);
+                window.UpdateLayout();
+                CheckFocus(child);
+                Require(AdornerLayer.GetAdornerLayer(parent)!.GetAdorners(parent) == null,
+                    "The parent retained a focus frame when its child gained focus.");
+                Invoke(navigation, "HideFocusVisual");
+            }
+
+            System.Windows.Shapes.Rectangle CheckFocus(TreeViewItem item)
+            {
+                var header = (FrameworkElement)item.Template.FindName("PART_Header", item);
+                var adorner = AdornerLayer.GetAdornerLayer(item)!.GetAdorners(item)!
+                    .Single(candidate => candidate.GetType().Name == "FocusVisualAdorner");
+                var control = VisualElements(adorner).OfType<Control>().Single();
+                var nativeTemplate = item.FocusVisualStyle.BasedOn.Setters.OfType<Setter>()
+                    .Single(setter => setter.Property == Control.TemplateProperty).Value;
+                Require(ReferenceEquals(control.Template, nativeTemplate), "The outline stopped using the native Fluent focus template.");
+                var rectangle = VisualElements(adorner).OfType<System.Windows.Shapes.Rectangle>().Single();
+                Require(Math.Abs(rectangle.ActualHeight - header.ActualHeight) <= 1 &&
+                    Math.Abs(rectangle.TranslatePoint(new Point(), item).Y - header.TranslatePoint(new Point(), item).Y) <= 1,
+                    "The focus frame is not confined to the bookmark header.");
+                Require(rectangle.StrokeThickness == 2 && rectangle.RadiusX == 4 &&
+                    ((SolidColorBrush)rectangle.Stroke).Color == ((SolidColorBrush)pane.FindResource("KeyboardFocusBorderColorBrush")).Color,
+                    "The outline focus frame does not follow Fluent theme styling.");
+                return rectangle;
+            }
+        }
+        finally
+        {
+            Invoke(navigation, "HideFocusVisual");
+            cues.SetValue(null, oldCues);
+            pane.Close();
+            window.Close();
+            document.Close();
+#pragma warning disable WPF0001
+            Application.Current.ThemeMode = previousTheme;
+#pragma warning restore WPF0001
         }
     }
 
@@ -319,6 +425,34 @@ internal static class Program
             Invoke(window, "Activate", panes[0]);
             await Switching().WaitAsync(TimeSpan.FromSeconds(30));
             Require(Active() == panes[0], "The first tab was not restored.");
+            var original = panes[0];
+            var target = panes[2];
+            await WithPausedPdfiumAsync(async () =>
+            {
+                Invoke(window, "Activate", target);
+                var pending = Switching();
+                Invoke(window, "DetachPane", original);
+                Require(Active() == target && ((ListBox)window.FindName("TabList")).SelectedItem == target &&
+                    target.Opacity == 1 && toolbar.IsHitTestVisible,
+                    "Removing the displayed tab discarded the non-adjacent pending target.");
+                await pending;
+                Require(Active() == target, "The canceled preparation replaced the preserved target.");
+            });
+            Invoke(window, "AttachPane", original, 0);
+            await Switching().WaitAsync(TimeSpan.FromSeconds(30));
+            Require(Active() == original, "The detached fixture could not be restored.");
+            await WithPausedPdfiumAsync(async () =>
+            {
+                var elapsed = Stopwatch.StartNew();
+                Invoke(window, "Activate", target);
+                await Switching().WaitAsync(TimeSpan.FromSeconds(5));
+                Require(Active() == target && elapsed.Elapsed >= TimeSpan.FromSeconds(1.5) &&
+                    elapsed.Elapsed < TimeSpan.FromSeconds(4), "Tab preparation did not fall back near the two-second deadline.");
+                Require(toolbar.IsHitTestVisible && menuButton.IsHitTestVisible && host.IsHitTestVisible,
+                    "The tab deadline left document input blocked.");
+            }, releaseBeforeAwait: false);
+            Invoke(window, "Activate", original);
+            await Switching().WaitAsync(TimeSpan.FromSeconds(30));
             await WithPausedPdfiumAsync(async () =>
             {
                 Invoke(window, "CycleTab", 1);
@@ -420,6 +554,41 @@ internal static class Program
                 await Switching().WaitAsync(TimeSpan.FromSeconds(30));
                 Require(Active() != removed && removed.Opacity == 1, "A removed tab committed after cancellation.");
             });
+            var reloading = panes[0];
+            var preserved = panes[^1];
+            Invoke(window, "Activate", reloading);
+            await Switching().WaitAsync(TimeSpan.FromSeconds(30));
+            using var renderGate = new ManualResetEventSlim(false);
+            Task? blockedRender = null;
+            var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            System.Collections.Specialized.NotifyCollectionChangedEventHandler replacement = (_, args) =>
+            {
+                if (args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Replace &&
+                    args.OldItems?.Contains(reloading) == true) replaced.TrySetResult();
+            };
+            panes.CollectionChanged += replacement;
+            try
+            {
+                await WithPausedPdfiumAsync(async () =>
+                {
+                    Invoke(window, "ReloadPane", reloading);
+                    blockedRender = PdfiumWorker.Run(() => renderGate.Wait(), WorkPriority.High);
+                    Invoke(window, "Activate", preserved);
+                    await replaced.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Require(Active() == preserved && ((ListBox)window.FindName("TabList")).SelectedItem == preserved,
+                        "Reloading the displayed document replaced the latest pending target.");
+                });
+            }
+            finally
+            {
+                renderGate.Set();
+                if (blockedRender != null) await blockedRender;
+                panes.CollectionChanged -= replacement;
+                foreach (var pane in panes)
+                    if (!owned.Contains(pane)) owned.Add(pane);
+            }
+            await Switching().WaitAsync(TimeSpan.FromSeconds(30));
+            Require(Active() == preserved && !panes.Contains(reloading), "A stale reload stole the active tab.");
             foreach (var pane in panes)
             {
                 var view = (DocumentView)pane.FindName("View");
@@ -586,6 +755,12 @@ internal static class Program
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     var drop = (Button)window.FindName("DropCue");
                     var zone = (Grid)window.FindName("CompactDropZone");
+                    var emptyDrop = (Button)window.FindName("EmptyDropCue");
+                    emptyDrop.ApplyTemplate();
+                    var emptyBackground = (Border)emptyDrop.Template.FindName("DropBg", emptyDrop);
+                    var emptyStroke = (System.Windows.Shapes.Rectangle)window.FindName("EmptyDropStroke");
+                    Require(emptyBackground.CornerRadius == new CornerRadius(8) && emptyStroke.RadiusX == 8 && emptyStroke.RadiusY == 8,
+                        "The empty welcome drop area's outline and background have different corner radii.");
                     Require(Math.Abs(drop.ActualWidth - zone.ActualWidth) <= 2, "The welcome drop button does not fill its banner.");
                     var point = zone.TranslatePoint(new Point(zone.ActualWidth - 10, zone.ActualHeight / 2), window);
                     Require(HasAncestor(window.InputHitTest(point) as DependencyObject, drop), "The right side of the drop banner is not clickable.");

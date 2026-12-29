@@ -20,6 +20,8 @@ Checks cover:
 - Batched search results preserving document order, the selected match and next/previous navigation, including the 10,000-result cap when searching from a later page.
 - Existing PDF tabs preparing an exact-resolution viewport before replacing the old content, without changing reading position or navigation history.
 - Rapid tab cycling, returning to the current tab, removing the pending tab, and releasing inactive page caches.
+- Removing or reloading the displayed document while another tab is pending preserves the latest target rather than selecting a neighbor or the reloaded document.
+- A blocked tab preparation falls back near its two-second deadline and restores pointer interaction; outline navigation retains its separate timeout.
 - Render failure and both presentation and overall deadline expiry allowing entry to the latest requested tab, while obsolete requests never commit and timeout fallback preserves ongoing rendering.
 - Pending switches blocking pointer interaction without putting the toolbar or menu into their disabled visual state, and restoring interaction on completion or cancellation.
 - Resizing during tab preparation and a simulated DPI notification revalidating the target viewport before presentation.
@@ -47,6 +49,8 @@ Checks cover:
 - User-sized preferences retaining their requested dimensions, with responsive content down to the declared minimum size and no horizontal text overflow.
 - Checkbox label hit testing, consistent text alignment and indicator insets, one save per toggle, and whole-row disabled feedback.
 - Native maximize/minimize/restore covering the full monitor work area and preserving restored dimensions, without custom window sizing or permanent size caps.
+- Welcome drop outlines and backgrounds using matching eight-DIP corner radii in both themes.
+- Bookmark focus using the inherited Fluent focus template and theme brush, with its visible rectangle restricted to the header after expansion, width changes and parent/child focus transitions; item margins remain zero.
 - Pending copy and save operations completing safely when their document closes.
 - Pending reads being discarded when the view loads a different document.
 - Already-rendered results being discarded when the view unloads before its UI continuation.

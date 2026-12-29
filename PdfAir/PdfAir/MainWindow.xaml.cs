@@ -341,6 +341,7 @@ public partial class MainWindow : Window
             document.Close();
             return;
         }
+        PreservePendingTab(old);
         bool wasActive = old == _active || old == _pendingPane;
         if (old == _pendingPane) CancelTabSwitch();
         var pane = CreatePane(document);
@@ -534,6 +535,7 @@ public partial class MainWindow : Window
     {
         int index = _panes.IndexOf(pane);
         if (index < 0) return;
+        PreservePendingTab(pane);
         bool wasActive = pane == _active || pane == _pendingPane;
         if (pane == _active || pane == _pendingPane) CancelTabSwitch();
         pane.PropertyChanged -= OnPanePropertyChanged;
@@ -609,7 +611,7 @@ public partial class MainWindow : Window
         if (pane != null && pane != _active && pane.View.PageCount > 0 && pane.View.ViewportWidth > 0 &&
             _active is { IsVisible: true } current && _panes.Contains(current) && current.View.Document != null)
         {
-            var request = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var request = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             _tabSwitchCancellation = request;
             _pendingPane = pane;
             pane.Opacity = 0;
@@ -691,10 +693,17 @@ public partial class MainWindow : Window
         });
     }
 
+    private void PreservePendingTab(DocumentPane removed)
+    {
+        if (removed == _active && _pendingPane is { } target && target != removed && _panes.Contains(target))
+            CommitActive(target);
+    }
+
     private void CloseTab(DocumentPane pane, bool remember = true)
     {
         int index = _panes.IndexOf(pane);
         if (index < 0) return;
+        PreservePendingTab(pane);
         bool wasActive = pane == _active || pane == _pendingPane;
         if (wasActive) CancelTabSwitch();
         if (remember && !_closing)
