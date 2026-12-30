@@ -27,6 +27,16 @@ public partial class MainWindow : Window
         ZoomMode ZoomMode, double Zoom, int Rotation, bool TwoPage, bool CoverPage, bool Continuous, bool HandTool);
     private static readonly List<ClosedTab> ClosedTabs = [];
     private static bool s_reopeningClosedTab;
+    private static readonly SemaphoreSlim RecentSizeReads = new(3);
+    private static readonly Lazy<BitmapFrame[]> RecentPdfIcons = new(() =>
+    {
+        using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("PdfAir.PdfFileIcon.ico")
+            ?? throw new InvalidOperationException("The PDF file icon resource is missing.");
+        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        var frames = decoder.Frames.OrderBy(frame => frame.PixelWidth).ToArray();
+        foreach (var frame in frames) frame.Freeze();
+        return frames;
+    });
 
     private readonly ObservableCollection<DocumentPane> _panes = [];
     private readonly HashSet<string> _opening = new(StringComparer.OrdinalIgnoreCase);
@@ -40,6 +50,8 @@ public partial class MainWindow : Window
     private int _loading;
     private bool _welcomeDropActive;
     private long _welcomeDragVersion;
+    private CancellationTokenSource? _recentSizeCancellation;
+    private Task _recentSizeTask = Task.CompletedTask;
 
     // Several files can open at once; keep the busy cursor until the last one finishes.
     private void SetLoading(int delta)
@@ -65,6 +77,7 @@ public partial class MainWindow : Window
         // An .ico used directly as an ImageSource yields its first (smallest) frame.
         var icon = BitmapDecoder.Create(new Uri("pack://application:,,,/AppIcon.ico"), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
         WelcomeIcon.Source = icon.Frames.MaxBy(f => f.PixelWidth);
+        UpdateRecentPdfIcon(VisualTreeHelper.GetDpi(this));
         RestorePlacement();
         if (bounds is Rect b)
         {
@@ -79,6 +92,7 @@ public partial class MainWindow : Window
             source.AddHook(WndProc);
             Closed += (_, _) => source.RemoveHook(WndProc);
             WindowFrame.RefreshFrame(source.Handle);
+            UpdateRecentPdfIcon(VisualTreeHelper.GetDpi(this));
             UpdateChromeLayout();
         };
         StateChanged += (_, _) => UpdateChromeLayout();
@@ -88,6 +102,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             CancelTabSwitch();
+            CancelRecentSizes();
             if (LastActive == this) LastActive = AllWindows.FirstOrDefault(w => w != this);
         };
         UpdateUi();
@@ -97,6 +112,19 @@ public partial class MainWindow : Window
     public static MainWindow? LastActive { get; private set; }
 
     private static IEnumerable<MainWindow> AllWindows => Application.Current.Windows.OfType<MainWindow>();
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        UpdateRecentPdfIcon(newDpi);
+    }
+
+    private void UpdateRecentPdfIcon(DpiScale dpi)
+    {
+        double pixels = 32 * Math.Max(dpi.DpiScaleX, dpi.DpiScaleY);
+        var frames = RecentPdfIcons.Value;
+        Resources["RecentPdfIcon"] = frames.FirstOrDefault(frame => frame.PixelWidth >= pixels) ?? frames[^1];
+    }
 
     private void UpdateChromeLayout()
     {
@@ -857,6 +885,7 @@ public partial class MainWindow : Window
     {
         var pane = _active;
         bool hasDoc = pane != null;
+        if (hasDoc) CancelRecentSizes();
         bool hasTabs = _panes.Count > 0;
         DocumentTools.IsEnabled = hasDoc;
         SidebarToggle.IsEnabled = hasDoc;
@@ -918,10 +947,24 @@ public partial class MainWindow : Window
         string OpenedFull,
         string PageBadge,
         bool HasPageBadge,
-        bool IsLast);
+        bool IsLast) : INotifyPropertyChanged
+    {
+        public string SizeLabel { get; private set; } = "...";
+        public string SizeFull { get; private set; } = "Reading file size";
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void SetFileSize(long? bytes)
+        {
+            SizeLabel = bytes is long size ? Formatting.FileSize(size) : "--";
+            SizeFull = bytes is long exact ? Formatting.FileSize(exact, withExactBytes: true) : "File unavailable";
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SizeLabel)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SizeFull)));
+        }
+    }
 
     private void UpdateRecent()
     {
+        CancelRecentSizes();
         var settings = AppSettings.Current;
         var recent = settings.RecentFiles;
         bool hasRecent = recent.Count > 0;
@@ -963,6 +1006,55 @@ public partial class MainWindow : Window
         CompactDropZone.Visibility = hasRecent ? Visibility.Visible : Visibility.Collapsed;
         RecentSection.Visibility = hasRecent ? Visibility.Visible : Visibility.Collapsed;
         EmptyHint.Visibility = hasRecent ? Visibility.Collapsed : Visibility.Visible;
+        if (hasRecent)
+        {
+            var request = new CancellationTokenSource();
+            _recentSizeCancellation = request;
+            _recentSizeTask = LoadRecentSizesAsync(items, request);
+        }
+        else _recentSizeTask = Task.CompletedTask;
+    }
+
+    private void CancelRecentSizes()
+    {
+        var request = _recentSizeCancellation;
+        _recentSizeCancellation = null;
+        request?.Cancel();
+    }
+
+    private async Task LoadRecentSizesAsync(List<RecentFileItem> items, CancellationTokenSource request)
+    {
+        try { await Task.WhenAll(items.Select(item => LoadSizeAsync(item))); }
+        finally
+        {
+            if (ReferenceEquals(_recentSizeCancellation, request)) _recentSizeCancellation = null;
+            request.Dispose();
+        }
+
+        async Task LoadSizeAsync(RecentFileItem item)
+        {
+            var token = request.Token;
+            try
+            {
+                await RecentSizeReads.WaitAsync(token);
+                long? bytes;
+                try { bytes = await Task.Run(() => ReadRecentFileSize(item.FilePath), token); }
+                finally { RecentSizeReads.Release(); }
+                if (!token.IsCancellationRequested && !_closing && ReferenceEquals(RecentList.ItemsSource, items))
+                    item.SetFileSize(bytes);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+    }
+
+    private static long? ReadRecentFileSize(string path)
+    {
+        try { return new FileInfo(path).Length; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
     }
 
     private void OnRecentShowInFolderClick(object sender, RoutedEventArgs e)

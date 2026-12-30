@@ -32,10 +32,13 @@ internal static class Program
     private static readonly List<object> ScanBenchmarks = [];
     private static readonly List<object> SearchBenchmarks = [];
     private static readonly List<object> OutlineFocusChecks = [];
+    private static readonly List<object> PasswordLayoutChecks = [];
+    private static readonly List<object> RecentLayoutChecks = [];
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        bool recentOnly = args.Contains("--recent");
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
 #pragma warning disable WPF0001
         application.ThemeMode = ThemeMode.Light;
@@ -52,14 +55,17 @@ internal static class Program
         var errors = new List<Exception>();
         application.DispatcherUnhandledException += (_, args) => { errors.Add(args.Exception); args.Handled = true; };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        var work = RunAsync(errors);
+        var work = RunAsync(errors, recentOnly);
         var frame = new DispatcherFrame();
         _ = work.ContinueWith(_ => application.Dispatcher.BeginInvoke(() => frame.Continue = false));
         Dispatcher.PushFrame(frame);
         try
         {
             work.GetAwaiter().GetResult();
-            Console.WriteLine(JsonSerializer.Serialize(new
+            Console.WriteLine(JsonSerializer.Serialize(recentOnly ? (object)new
+            {
+                passed = true, scope = "recent", welcomeButtonsFillRows = true, recentFileSizes = true, recentLayoutChecks = RecentLayoutChecks,
+            } : new
             {
                 passed = true, originalResolution = true, softMask = true, nestedForm = true,
                 rotatedPage = true, pageUnchanged = true, selectionExclusive = true,
@@ -80,6 +86,8 @@ internal static class Program
                 searchBenchmarks = SearchBenchmarks,
                 responsiveSearchPublication = true,
                 outlineFocusChecks = OutlineFocusChecks,
+                passwordLayoutChecks = PasswordLayoutChecks,
+                recentFileSizes = true, recentLayoutChecks = RecentLayoutChecks,
             }, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
         }
@@ -90,7 +98,7 @@ internal static class Program
         }
     }
 
-    private static async Task RunAsync(List<Exception> errors)
+    private static async Task RunAsync(List<Exception> errors, bool recentOnly)
     {
         string directory = Path.Combine(Path.GetTempPath(), "PdfAirImages-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -100,11 +108,21 @@ internal static class Program
             TestImageEncoders();
             string path = Path.Combine(directory, "images.pdf");
             WritePdf(path, rotation: 0);
+            if (recentOnly)
+            {
+                await TestRecentFileSizesAsync(directory);
+                await TestWelcomeHitTargetsAsync(path);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (errors.Count > 0) throw new AggregateException("Unexpected dispatcher exceptions.", errors);
+                return;
+            }
+            await TestPasswordLayoutAsync();
             await BenchmarkSearchInputAsync(directory);
             await TestViewportPresentationAsync(path);
             await TestTabSwitchingAsync(path);
             await TestOutlineFocusAsync(path);
             await TestCachedViewportResizeAsync(directory);
+            await TestRecentFileSizesAsync(directory);
             await TestWelcomeHitTargetsAsync(path);
             await TestExtractionAsync(path);
             await TestSelectionAsync(path);
@@ -130,6 +148,83 @@ internal static class Program
         {
             await PdfiumWorker.Run(() => { });
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task TestPasswordLayoutAsync()
+    {
+        var application = Application.Current;
+        object accentStyle = application.Resources["AccentButtonStyle"];
+        application.Resources.Remove("AccentButtonStyle");
+#pragma warning disable WPF0001
+        var previousTheme = application.ThemeMode;
+        try
+        {
+            foreach (var theme in new[] { ThemeMode.Light, ThemeMode.Dark })
+            {
+                application.ThemeMode = theme;
+#pragma warning restore WPF0001
+                foreach (var state in new[]
+                {
+                    (Name: "normal", FileName: "design-review.pdf", Retry: false),
+                    (Name: "retry", FileName: "design-review.pdf", Retry: true),
+                    (Name: "long-name", FileName: new string('W', 60) + "_review.pdf", Retry: false),
+                })
+                {
+                    var dialog = (PasswordDialog)Activator.CreateInstance(typeof(PasswordDialog), PrivateInstance,
+                        null, [state.FileName, state.Retry], null)!;
+                    dialog.ShowActivated = false;
+                    try
+                    {
+                        dialog.Show();
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        dialog.UpdateLayout();
+                        var content = (StackPanel)dialog.Content;
+                        var heading = (TextBlock)content.Children[0];
+                        var message = (TextBlock)dialog.FindName("MessageText");
+                        var password = (PasswordBox)dialog.FindName("PasswordInput");
+                        var error = (TextBlock)dialog.FindName("ErrorText");
+                        var actions = (StackPanel)content.Children[content.Children.Count - 1];
+                        double Top(FrameworkElement element) => element.TranslatePoint(new Point(), content).Y;
+                        double headingGap = Top(message) - Top(heading) - heading.ActualHeight;
+                        double inputGap = Top(password) - Top(message) - message.ActualHeight;
+                        FrameworkElement lastField = state.Retry ? error : password;
+                        double actionGap = Top(actions) - Top(lastField) - lastField.ActualHeight;
+                        Require(content.Margin == new Thickness(24) && Math.Abs(headingGap - 16) <= 1 &&
+                            inputGap >= 15 && actionGap >= 23, "Password dialog spacing lost its content grouping.");
+                        Require(dialog.SizeToContent == SizeToContent.Height &&
+                            error.Visibility == (state.Retry ? Visibility.Visible : Visibility.Collapsed) &&
+                            message.Text.Contains(state.FileName) && password.Password.Length == 0,
+                            "Password dialog layout changed its content or retry behavior.");
+                        Require(Top(actions) + actions.ActualHeight <= content.ActualHeight + 1,
+                            "Password dialog actions extend outside the content area.");
+                        var size = new Size(content.ActualWidth + content.Margin.Left + content.Margin.Right,
+                            content.ActualHeight + content.Margin.Top + content.Margin.Bottom);
+                        var visual = new DrawingVisual();
+                        using (var context = visual.RenderOpen())
+                        {
+                            context.DrawRectangle((Brush)dialog.FindResource("SolidBackgroundFillColorBaseBrush"), null, new Rect(size));
+                            context.DrawRectangle(new VisualBrush(content), null,
+                                new Rect(content.Margin.Left, content.Margin.Top, content.ActualWidth, content.ActualHeight));
+                        }
+                        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
+                        bitmap.Render(visual);
+                        string capture = Path.Combine(Path.GetTempPath(), $"PdfAir-password-{theme}-{state.Name}-{Guid.NewGuid():N}.png");
+                        var encoder = new PngBitmapEncoder();
+                        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                        using (var output = File.Create(capture)) encoder.Save(output);
+                        PasswordLayoutChecks.Add(new { theme = theme.ToString(), state = state.Name, headingGap, inputGap, actionGap, capture });
+                    }
+                    finally { dialog.Close(); }
+                }
+            }
+        }
+        finally
+        {
+            application.Resources["AccentButtonStyle"] = accentStyle;
+#pragma warning disable WPF0001
+            application.ThemeMode = previousTheme;
+#pragma warning restore WPF0001
         }
     }
 
@@ -724,6 +819,65 @@ internal static class Program
         finally { view.Unload(); window.Close(); document.Close(); }
     }
 
+    private static async Task TestRecentFileSizesAsync(string directory)
+    {
+        string sized = Path.Combine(directory, "sized.pdf");
+        string empty = Path.Combine(directory, "empty.pdf");
+        string missing = Path.Combine(directory, "missing.pdf");
+        using (var file = File.Create(sized)) file.SetLength(1536);
+        using (File.Create(empty)) { }
+        var settings = AppSettings.Current;
+        var previous = settings.RecentFiles;
+        var gate = (SemaphoreSlim)typeof(MainWindow).GetField("RecentSizeReads", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        int held = 0;
+        MainWindow? window = null;
+        try
+        {
+            for (; held < 3; held++) await gate.WaitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            settings.RecentFiles = [new RecentFileEntry { Path = sized, LastOpened = DateTime.Now }];
+            window = new MainWindow { ShowActivated = false };
+            window.Closing -= (CancelEventHandler)Delegate.CreateDelegate(typeof(CancelEventHandler), window,
+                typeof(MainWindow).GetMethod("OnClosing", PrivateInstance | BindingFlags.DeclaredOnly)!);
+            window.Show();
+            var recent = (ItemsControl)window.FindName("RecentList");
+            var stale = ((System.Collections.IEnumerable)recent.ItemsSource).Cast<object>().ToArray();
+            Task oldRequest = Sizes();
+            Require(!oldRequest.IsCompleted && Text(stale[0], "SizeLabel") == "...", "File metadata blocked creation of the welcome list.");
+            settings.RecentFiles = new[] { sized, empty, missing }.Select(path => new RecentFileEntry { Path = path, LastOpened = DateTime.Now }).ToList();
+            Invoke(window, "UpdateRecent");
+            Task current = Sizes();
+            gate.Release(held);
+            held = 0;
+            await Task.WhenAll(oldRequest, current).WaitAsync(TimeSpan.FromSeconds(5));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var items = ((System.Collections.IEnumerable)recent.ItemsSource).Cast<object>().ToArray();
+            Require(Text(stale[0], "SizeLabel") == "...", "An obsolete metadata request updated its previous row.");
+            Require(Text(items[0], "SizeLabel") == $"{1.5:0.#} KB" && Text(items[0], "SizeFull").Contains($"{1536:N0} bytes") &&
+                Text(items[1], "SizeLabel") == "0 bytes" && Text(items[2], "SizeLabel") == "--",
+                "Recent file sizes did not distinguish normal, empty and missing files.");
+            var labels = VisualElements(recent).OfType<TextBlock>().Where(text => text.Name == "RecentSizeText").Select(text => text.Text).ToArray();
+            Require(labels.SequenceEqual(items.Select(item => Text(item, "SizeLabel"))), "File size changes did not reach the visible rows.");
+
+            for (; held < 3; held++) await gate.WaitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Invoke(window, "UpdateRecent");
+            Task canceled = Sizes();
+            settings.RecentFiles = [];
+            Invoke(window, "UpdateRecent");
+            await canceled.WaitAsync(TimeSpan.FromSeconds(5));
+            Require(recent.Items.Count == 0 && ((UIElement)window.FindName("RecentSection")).Visibility == Visibility.Collapsed,
+                "Clearing the recent list retained rows or headers from a pending request.");
+        }
+        finally
+        {
+            window?.Close();
+            if (held > 0) gate.Release(held);
+            settings.RecentFiles = previous;
+        }
+
+        Task Sizes() => (Task)typeof(MainWindow).GetField("_recentSizeTask", PrivateInstance)!.GetValue(window)!;
+        static string Text(object item, string property) => (string)item.GetType().GetProperty(property)!.GetValue(item)!;
+    }
+
     private static async Task TestWelcomeHitTargetsAsync(string path)
     {
         var settings = AppSettings.Current;
@@ -741,9 +895,22 @@ internal static class Program
             var recent = (ItemsControl)window.FindName("RecentList");
             recent.ItemsSource = new[]
             {
-                new { FilePath = path, FileName = "a.pdf", Directory = @"C:\", HasPageBadge = false, PageBadge = "", OpenedLabel = "Today", OpenedFull = "Today", IsLast = false },
-                new { FilePath = path, FileName = "a longer document name.pdf", Directory = @"C:\Documents", HasPageBadge = false, PageBadge = "", OpenedLabel = "Today", OpenedFull = "Today", IsLast = true },
+                new { FilePath = path, FileName = "a.pdf", Directory = @"C:\", HasPageBadge = false, PageBadge = "", OpenedLabel = "Today", OpenedFull = "Today", SizeLabel = "12 KB", SizeFull = "12 KB", IsLast = false },
+                new { FilePath = path, FileName = "a longer document name.pdf", Directory = @"C:\Documents", HasPageBadge = true, PageBadge = "Page 18", OpenedLabel = "Yesterday", OpenedFull = "Yesterday", SizeLabel = "2.5 MB", SizeFull = "2.5 MB", IsLast = true },
             };
+            ((TextBlock)window.FindName("RecentCountText")).Text = recent.Items.Count.ToString();
+            BitmapSource? firstFrame = null;
+            foreach (var (scale, pixels) in new[] { (1d, 32), (1.25, 40), (1.5, 48), (2d, 64) })
+            {
+                Invoke(window, "UpdateRecentPdfIcon", new DpiScale(scale, scale));
+                var image = (BitmapSource)window.Resources["RecentPdfIcon"];
+                Require(image.IsFrozen && image.PixelWidth == pixels && image.PixelHeight == pixels,
+                    "The PDF icon frame does not match the requested DPI.");
+                firstFrame ??= image;
+            }
+            Invoke(window, "UpdateRecentPdfIcon", new DpiScale(1, 1));
+            Require(ReferenceEquals(firstFrame, window.Resources["RecentPdfIcon"]), "DPI changes decoded the same icon again.");
+            Invoke(window, "UpdateRecentPdfIcon", VisualTreeHelper.GetDpi(window));
 #pragma warning disable WPF0001
             foreach (var theme in new[] { ThemeMode.Light, ThemeMode.Dark })
             {
@@ -776,11 +943,48 @@ internal static class Program
                         var rowPoint = row.TranslatePoint(new Point(available - 8, row.ActualHeight / 2), window);
                         Require(HasAncestor(window.InputHitTest(rowPoint) as DependencyObject, button), "The right side of a recent-file row is not clickable.");
                         Require(button.FocusVisualStyle != null && drop.FocusVisualStyle != null, "Native focus styling was lost.");
-                        var date = VisualElements(button).OfType<TextBlock>().First(text => text.Text == "Today");
+                        var date = VisualElements(button).OfType<TextBlock>().Single(text => text.Name == "RecentOpenedText");
                         double position = date.TranslatePoint(new Point(), recent).X;
                         Require(datePosition == null || Math.Abs(datePosition.Value - position) <= 2, "Recent-file dates are not aligned.");
                         datePosition = position;
+                        var name = VisualElements(button).OfType<TextBlock>().Single(text => text.Name == "RecentNameText");
+                        var size = VisualElements(button).OfType<TextBlock>().Single(text => text.Name == "RecentSizeText");
+                        var nameHeader = (TextBlock)window.FindName("RecentNameHeader");
+                        var dateHeader = (TextBlock)window.FindName("RecentOpenedHeader");
+                        var sizeHeader = (TextBlock)window.FindName("RecentSizeHeader");
+                        Require(date.TextAlignment == TextAlignment.Left && dateHeader.TextAlignment == TextAlignment.Left &&
+                            size.TextAlignment == TextAlignment.Right && sizeHeader.TextAlignment == TextAlignment.Right,
+                            "The opened date and size columns use inconsistent text alignment.");
+                        var page = VisualElements(button).OfType<TextBlock>().Single(text => text.Name == "RecentPageText");
+                        var pageHeader = (TextBlock)window.FindName("RecentPageHeader");
+                        Require(pageHeader.Text == "PAGE" && (!page.IsVisible ||
+                            Math.Abs(page.TranslatePoint(new Point(), recent).X - pageHeader.TranslatePoint(new Point(), recent).X) <= 2),
+                            "The PAGE header is not aligned with the reading position.");
+                        Require(Math.Abs(name.TranslatePoint(new Point(), recent).X - nameHeader.TranslatePoint(new Point(), recent).X) <= 2 &&
+                            Math.Abs(date.TranslatePoint(new Point(), recent).X - dateHeader.TranslatePoint(new Point(), recent).X) <= 2 &&
+                            Math.Abs(size.TranslatePoint(new Point(size.ActualWidth, 0), recent).X - sizeHeader.TranslatePoint(new Point(sizeHeader.ActualWidth, 0), recent).X) <= 2,
+                            "Recent column headers are not aligned with their rows.");
+                        var image = VisualElements(button).OfType<Image>().Single();
+                        Require(image.Source is BitmapSource { IsFrozen: true, PixelWidth: >= 32 } && image.Width == 32 && image.Height == 32 &&
+                            ReferenceEquals(image.Source, window.Resources["RecentPdfIcon"]), "Recent did not use the DPI-matched PDF file icon.");
                     }
+                    var section = (FrameworkElement)window.FindName("RecentSection");
+                    if (width == 1200) Require(section.ActualWidth >= 900, "The recent list did not use the widened content area.");
+                    var captureVisual = new DrawingVisual();
+                    using (var context = captureVisual.RenderOpen())
+                    {
+                        context.DrawRectangle((Brush)window.FindResource("SolidBackgroundFillColorBaseBrush"), null, new Rect(section.RenderSize));
+                        context.DrawRectangle(new VisualBrush(section), null, new Rect(section.RenderSize));
+                    }
+                    var dpi = VisualTreeHelper.GetDpi(section);
+                    var bitmap = new RenderTargetBitmap((int)Math.Ceiling(section.ActualWidth * dpi.DpiScaleX),
+                        (int)Math.Ceiling(section.ActualHeight * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+                    bitmap.Render(captureVisual);
+                    string capture = Path.Combine(Path.GetTempPath(), $"PdfAir-recent-{theme}-{width}-{Guid.NewGuid():N}.png");
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using (var output = File.Create(capture)) encoder.Save(output);
+                    RecentLayoutChecks.Add(new { theme = theme.ToString(), windowWidth = width, listWidth = section.ActualWidth, capture });
                 }
             }
         }

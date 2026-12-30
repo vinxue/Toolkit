@@ -290,7 +290,7 @@
 
             <ScrollViewer x:Name="WelcomePanel" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Focusable="False">
-                <StackPanel MaxWidth="780" Margin="36,36,36,44" VerticalAlignment="Top">
+                <StackPanel MaxWidth="960" Margin="36,36,36,44" VerticalAlignment="Top">
                     <!-- Brand header -->
                     <Grid x:Name="WelcomeHeader" Margin="2,0,2,24">
                         <Grid.ColumnDefinitions>
@@ -355,7 +355,7 @@
                     </Grid>
 
                     <!-- Recent files card -->
-                    <StackPanel x:Name="RecentSection">
+                    <StackPanel x:Name="RecentSection" Grid.IsSharedSizeScope="True">
                         <Grid Margin="4,0,2,10">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="Recent" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -371,10 +371,32 @@
                                     Content="Clear all" ToolTip="Clear recent files" Click="OnClearRecentClick" />
                         </Grid>
 
+                        <Grid x:Name="RecentColumnHeaders" Margin="20,0,7,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="44" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="PageCol" />
+                                <ColumnDefinition Width="96" />
+                                <ColumnDefinition Width="88" />
+                                <ColumnDefinition Width="13" />
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="RecentActionsCol" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="RecentNameHeader" Grid.Column="1" Text="NAME"
+                                       FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="RecentPageHeader" Grid.Column="2" Text="PAGE" Margin="8,0,14,0"
+                                       ToolTip="Last-read page" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="RecentOpenedHeader" Grid.Column="3" Text="OPENED" Margin="0,0,16,0" TextAlignment="Left"
+                                       ToolTip="Last opened" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="RecentSizeHeader" Grid.Column="4" Text="SIZE" TextAlignment="Right"
+                                       FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+
                         <Border CornerRadius="8" BorderThickness="1" Padding="6"
                                 Background="{DynamicResource LayerFillColorDefaultBrush}"
                                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
-                            <ItemsControl x:Name="RecentList" Grid.IsSharedSizeScope="True">
+                            <ItemsControl x:Name="RecentList">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel>
@@ -390,7 +412,7 @@
                                                 </Grid.ContextMenu>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RecentActionsCol" />
                                                 </Grid.ColumnDefinitions>
 
                                                 <Button Style="{StaticResource WelcomeFileButton}" Tag="{Binding FilePath}"
@@ -398,19 +420,19 @@
                                                         AutomationProperties.Name="{Binding FileName}">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="44" />
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" SharedSizeGroup="PageCol" />
-                                                            <ColumnDefinition Width="Auto" SharedSizeGroup="DateCol" />
+                                                            <ColumnDefinition Width="96" />
+                                                            <ColumnDefinition Width="88" />
                                                         </Grid.ColumnDefinitions>
 
-                                                        <!-- Segoe Fluent PDF icon -->
-                                                        <TextBlock Text="&#xEA90;" FontFamily="{StaticResource IconFont}" FontSize="26"
-                                                                   Margin="2,0,14,0" VerticalAlignment="Center"
-                                                                   Foreground="{StaticResource PdfFileBrush}" />
+                                                        <Image Source="{DynamicResource RecentPdfIcon}" Width="32" Height="32"
+                                                            Margin="2,0,10,0" VerticalAlignment="Center" SnapsToDevicePixels="True"
+                                                            RenderOptions.BitmapScalingMode="HighQuality" />
 
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                            <TextBlock Text="{Binding FileName}" FontSize="14" FontWeight="SemiBold"
+                                                            <TextBlock x:Name="RecentNameText" Text="{Binding FileName}" FontSize="14" FontWeight="SemiBold"
                                                                        TextTrimming="CharacterEllipsis" />
                                                             <TextBlock Text="{Binding Directory}" FontSize="12" Margin="0,2,0,0"
                                                                        TextTrimming="CharacterEllipsis"
@@ -422,13 +444,18 @@
                                                                 Padding="8,2" CornerRadius="4"
                                                                 Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                                                                 Visibility="{Binding HasPageBadge, Converter={StaticResource BoolToVisibility}}">
-                                                            <TextBlock Text="{Binding PageBadge}" FontSize="11.5"
+                                                            <TextBlock x:Name="RecentPageText" Text="{Binding PageBadge}" FontSize="11.5"
                                                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                         </Border>
 
                                                         <!-- Relative opened date -->
-                                                        <TextBlock Grid.Column="3" MinWidth="74" TextAlignment="Right" VerticalAlignment="Center"
+                                                        <TextBlock x:Name="RecentOpenedText" Grid.Column="3" Margin="0,0,16,0" TextAlignment="Left" VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"
                                                                    Text="{Binding OpenedLabel}" ToolTip="{Binding OpenedFull}"
+                                                                   FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                                        <TextBlock x:Name="RecentSizeText" Grid.Column="4" TextAlignment="Right" VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Text="{Binding SizeLabel}" ToolTip="{Binding SizeFull}"
                                                                    FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                                                     </Grid>
                                                 </Button>
@@ -446,7 +473,7 @@
                                                             Click="OnRemoveRecentClick" />
                                                 </StackPanel>
                                             </Grid>
-                                            <Border x:Name="RowDivider" Height="1" Margin="62,1,12,1"
+                                            <Border x:Name="RowDivider" Height="1" Margin="57,1,13,1"
                                                     Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                                         </StackPanel>
                                         <DataTemplate.Triggers>

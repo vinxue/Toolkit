@@ -6,6 +6,12 @@ Run on Windows with the .NET 10 SDK:
 dotnet run --project PdfAir/ImageSelectionTests -c Release
 ```
 
+Run only the recent-files metadata and layout checks:
+
+```powershell
+dotnet run --project PdfAir/ImageSelectionTests -c Release -- --recent
+```
+
 The runner references the production reader and PDFium, generates temporary PDF
 fixtures, and exercises real document views in an isolated WPF application. The
 reader is built to the test project's private output directory so a running PDF
@@ -15,6 +21,9 @@ an injected save action instead of writing user settings.
 
 Checks cover:
 
+- Shared embedded PDF file icons, aligned NAME/PAGE/OPENED/SIZE headers and rows, full-row hit targets, and a 960-DIP maximum welcome width that adapts to the minimum window size in both themes.
+- A 32-DIP square PDF icon selecting cached 32/40/48/64-pixel ICO frames for 100/125/150/200 percent scaling, with Recent captures rendered at the actual window DPI.
+- Background file-size updates for normal, empty and missing files, with bounded concurrency and cancellation when the recent list is replaced or cleared.
 - Selected-word and typed searches through both search boxes, with informational timings for full words and 6,000 common-prefix matches.
 - Input replacing a query during result publication, without waiting for or retaining all old results.
 - Batched search results preserving document order, the selected match and next/previous navigation, including the 10,000-result cap when searching from a later page.

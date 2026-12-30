@@ -7,7 +7,7 @@ public partial class PasswordDialog : Window
     private PasswordDialog(string fileName, bool retry)
     {
         InitializeComponent();
-        MessageText.Text = $"Enter the password to open “{fileName}”.";
+        MessageText.Text = $"\"{fileName}\" is password protected. Please enter a password to open the file.";
         ErrorText.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
         Loaded += (_, _) => PasswordInput.Focus();
     }

@@ -12,6 +12,7 @@ namespace PdfAir.Controls;
 public static class HandCursors
 {
     private const double Design = 32;
+    private const double CursorScale = 0.9;
 
     // Sculpted Bézier paths on a 32×32 grid (open pan hand & compact curled grab fist),
     // both centered around the (16, 16) hotspot so pressing down feels like clenching in place.
@@ -98,6 +99,7 @@ public static class HandCursors
         using (var dc = visual.RenderOpen())
         {
             dc.PushTransform(new ScaleTransform(k, k));
+            dc.PushTransform(new ScaleTransform(CursorScale, CursorScale, Design / 2, Design / 2));
             // Subtle drop shadow improves contrast over both white PDF pages and dark chrome.
             dc.PushTransform(new TranslateTransform(0.6, 1.3));
             dc.DrawGeometry(ShadowBrush, null, outline);
