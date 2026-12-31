@@ -62,8 +62,8 @@
                               VerticalContentAlignment="Center" SelectionChanged="Options_Changed"
                               ToolTip="Raw data format: encoding input or decoded output"
                               AutomationProperties.Name="Raw data format">
-                        <ComboBoxItem Content="UTF-8"/>
                         <ComboBoxItem Content="Hex"/>
+                        <ComboBoxItem Content="UTF-8"/>
                     </ComboBox>
                 </StackPanel>
             </DockPanel>

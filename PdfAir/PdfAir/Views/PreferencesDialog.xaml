@@ -72,15 +72,157 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="SettingsCheckBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="FlowDirection" Value="RightToLeft" />
+        <Style x:Key="SettingsToggleSwitch" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Width" Value="40" />
+            <Setter Property="IsThreeState" Value="False" />
+            <Setter Property="controls:ToggleSwitchVisualStateManager.AnimationsEnabled" Value="{Binding Path=(SystemParameters.ClientAreaAnimation), Mode=OneWay}" />
+            <Setter Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="{Binding Path=(SystemParameters.HighContrast), Mode=OneWay}" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="32" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="Margin" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid Background="Transparent" SnapsToDevicePixels="True">
+                            <VisualStateManager.CustomVisualStateManager>
+                                <controls:ToggleSwitchVisualStateManager />
+                            </VisualStateManager.CustomVisualStateManager>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualStateGroup.Transitions>
+                                        <VisualTransition GeneratedDuration="0:0:0.12">
+                                            <VisualTransition.GeneratedEasingFunction>
+                                                <CubicEase EasingMode="EaseOut" />
+                                            </VisualTransition.GeneratedEasingFunction>
+                                        </VisualTransition>
+                                    </VisualStateGroup.Transitions>
+                                    <VisualState x:Name="Unchecked">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchThumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="-9" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Checked">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchThumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="9" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Grid Width="40" Height="20" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Border x:Name="SwitchTrack" Background="Transparent" CornerRadius="10" BorderThickness="1"
+                                        BorderBrush="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <Border x:Name="SwitchThumb" Width="12" Height="12" CornerRadius="7"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Background="{DynamicResource TextFillColorSecondaryBrush}">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform X="-9" />
+                                    </Border.RenderTransform>
+                                </Border>
+                            </Grid>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchThumb" Property="Width" Value="14" />
+                                <Setter TargetName="SwitchThumb" Property="Height" Value="14" />
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="False" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource AccentFillColorSecondaryBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="SwitchThumb" Property="Width" Value="17" />
+                                <Setter TargetName="SwitchThumb" Property="Height" Value="14" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="False" />
+                                    <Condition Property="IsPressed" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True" />
+                                    <Condition Property="IsPressed" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource AccentFillColorTertiaryBrush}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource AccentFillColorTertiaryBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True" />
+                                    <Condition Property="IsEnabled" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True">
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True" />
+                                    <Condition Property="IsChecked" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True" />
+                                    <Condition Property="IsEnabled" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True" />
+                                    <Condition Property="IsEnabled" Value="False" />
+                                    <Condition Property="IsChecked" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="SettingTitle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="13.5" />
@@ -148,24 +290,24 @@
                         <TextBlock Text="General" Style="{StaticResource PageHeader}" />
                         <TextBlock Text="Basic Tools" Style="{StaticResource SectionTitle}" />
                         <Border Style="{StaticResource SettingsCard}">
-                            <CheckBox x:Name="HandToolSelectTextCheckBox" Style="{StaticResource SettingsCheckBox}"
-                                      AutomationProperties.Name="Make Hand tool select text and image"
-                                      Checked="OnHandToolSelectTextChanged" Unchecked="OnHandToolSelectTextChanged">
-                                <Grid FlowDirection="LeftToRight">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="32" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Path Data="{x:Static controls:HandCursors.IconGeometry}" Width="18" Height="18"
-                                          Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                          StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round" Stroke="{DynamicResource TextFillColorPrimaryBrush}" />
-                                    <StackPanel Grid.Column="1" Margin="4,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="Make Hand tool select text &amp; image" Style="{StaticResource SettingTitle}" />
-                                        <TextBlock Text="Allow the Hand tool to select text and images" Style="{StaticResource SettingDescription}" />
-                                    </StackPanel>
-                                </Grid>
-                            </CheckBox>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Path Data="{x:Static controls:HandCursors.IconGeometry}" Width="18" Height="18"
+                                      Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                      StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" Stroke="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <StackPanel Grid.Column="1" Margin="4,0,16,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Make Hand tool select text &amp; image" Style="{StaticResource SettingTitle}" />
+                                    <TextBlock Text="Allow the Hand tool to select text and images" Style="{StaticResource SettingDescription}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="HandToolSelectTextToggle" Grid.Column="2" Style="{StaticResource SettingsToggleSwitch}"
+                                              AutomationProperties.Name="Make Hand tool select text and image"
+                                              Checked="OnHandToolSelectTextChanged" Unchecked="OnHandToolSelectTextChanged" />
+                            </Grid>
                         </Border>
                         <TextBlock Text="System Integration" Style="{StaticResource SectionTitle}" Margin="2,18,0,8" />
                         <Border Style="{StaticResource SettingsCard}">
@@ -235,38 +377,38 @@
                             </Grid>
                         </Border>
                         <Border x:Name="CoverPageCard" Style="{StaticResource SettingsCard}">
-                            <CheckBox x:Name="CoverPageCheckBox" Style="{StaticResource SettingsCheckBox}"
-                                      AutomationProperties.Name="Show cover page in two-page view"
-                                      Checked="OnCoverPageChanged" Unchecked="OnCoverPageChanged">
-                                <Grid FlowDirection="LeftToRight">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="32" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="&#xE82D;" Style="{StaticResource SettingGlyph}" />
-                                    <StackPanel Grid.Column="1" Margin="4,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="Show cover page in two-page view" Style="{StaticResource SettingTitle}" />
-                                        <TextBlock Text="Display the first page by itself when viewing two pages side by side" Style="{StaticResource SettingDescription}" />
-                                    </StackPanel>
-                                </Grid>
-                            </CheckBox>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE82D;" Style="{StaticResource SettingGlyph}" />
+                                <StackPanel Grid.Column="1" Margin="4,0,16,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Show cover page in two-page view" Style="{StaticResource SettingTitle}" />
+                                    <TextBlock Text="Display the first page by itself when viewing two pages side by side" Style="{StaticResource SettingDescription}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="CoverPageToggle" Grid.Column="2" Style="{StaticResource SettingsToggleSwitch}"
+                                              AutomationProperties.Name="Show cover page in two-page view"
+                                              Checked="OnCoverPageChanged" Unchecked="OnCoverPageChanged" />
+                            </Grid>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">
-                            <CheckBox x:Name="ContinuousCheckBox" Style="{StaticResource SettingsCheckBox}"
-                                      AutomationProperties.Name="Continuous scrolling"
-                                      Checked="OnContinuousChanged" Unchecked="OnContinuousChanged">
-                                <Grid FlowDirection="LeftToRight">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="32" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="&#xE74A;" Style="{StaticResource SettingGlyph}" />
-                                    <StackPanel Grid.Column="1" Margin="4,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="Continuous scrolling" Style="{StaticResource SettingTitle}" />
-                                        <TextBlock Text="Scroll smoothly across page boundaries instead of flipping one page at a time" Style="{StaticResource SettingDescription}" />
-                                    </StackPanel>
-                                </Grid>
-                            </CheckBox>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE74A;" Style="{StaticResource SettingGlyph}" />
+                                <StackPanel Grid.Column="1" Margin="4,0,16,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Continuous scrolling" Style="{StaticResource SettingTitle}" />
+                                    <TextBlock Text="Scroll smoothly across page boundaries instead of flipping one page at a time" Style="{StaticResource SettingDescription}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="ContinuousToggle" Grid.Column="2" Style="{StaticResource SettingsToggleSwitch}"
+                                              AutomationProperties.Name="Continuous scrolling"
+                                              Checked="OnContinuousChanged" Unchecked="OnContinuousChanged" />
+                            </Grid>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">
                             <Grid>

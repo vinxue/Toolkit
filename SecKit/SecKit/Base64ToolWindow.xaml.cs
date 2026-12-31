@@ -25,7 +25,7 @@ namespace SecKit
 
         private bool IsFileMode => FileMode.IsChecked == true;
         private bool IsUrlSafe => Variant.SelectedIndex == 1;
-        private bool IsHex => DataFormat.SelectedIndex == 1;
+        private bool IsHex => DataFormat.SelectedIndex == 0;
 
         private void UserControl_Loaded(object sender, RoutedEventArgs e)
         {

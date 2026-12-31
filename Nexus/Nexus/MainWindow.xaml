@@ -97,9 +97,7 @@
                 </Grid>
 
                 <!-- Footer: settings -->
-                <Border DockPanel.Dock="Bottom"
-                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,1,0,0">
+                <Border DockPanel.Dock="Bottom">
                     <Button x:Name="SettingsButton"
                             Style="{StaticResource SidebarFooterButton}"
                             Height="40"

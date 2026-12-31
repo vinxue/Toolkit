@@ -49,7 +49,7 @@ namespace Nexus
             _sites.CollectionChanged += Sites_CollectionChanged;
             DataFolderText.Text = SiteStore.DataFolder;
             ThemeModeBox.SelectedIndex = (int)_getThemePreference();
-            ConfirmOnCloseBox.IsChecked = ConfigStore.Config.ConfirmOnClose;
+            ConfirmOnCloseToggle.IsChecked = ConfigStore.Config.ConfirmOnClose;
             InitializeAboutInfo();
 
             if (openAddSiteForm)
@@ -156,9 +156,9 @@ namespace Nexus
             _setThemePreference((AppTheme)ThemeModeBox.SelectedIndex);
         }
 
-        private void ConfirmOnCloseBox_Click(object sender, RoutedEventArgs e)
+        private void ConfirmOnCloseToggle_Click(object sender, RoutedEventArgs e)
         {
-            ConfigStore.Config.ConfirmOnClose = ConfirmOnCloseBox.IsChecked == true;
+            ConfigStore.Config.ConfirmOnClose = ConfirmOnCloseToggle.IsChecked == true;
             ConfigStore.Save();
         }
 

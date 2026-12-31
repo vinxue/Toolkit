@@ -21,6 +21,12 @@ namespace PdfAir;
 
 public partial class MainWindow : Window
 {
+    private static readonly DependencyPropertyKey IsKeyboardNavigationActivePropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(IsKeyboardNavigationActive), typeof(bool), typeof(MainWindow),
+            new PropertyMetadata(false));
+    public static readonly DependencyProperty IsKeyboardNavigationActiveProperty = IsKeyboardNavigationActivePropertyKey.DependencyProperty;
+    public bool IsKeyboardNavigationActive => (bool)GetValue(IsKeyboardNavigationActiveProperty);
+
     private const int WM_MOUSEHWHEEL = 0x020E;
     private const int MaxClosedTabs = 20;
     private sealed record ClosedTab(string Path, int Index, int Page, double NormY, double HorizontalFraction,
@@ -1384,8 +1390,15 @@ public partial class MainWindow : Window
 
     // ================================================================ keyboard
 
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        SetValue(IsKeyboardNavigationActivePropertyKey, false);
+        base.OnPreviewMouseDown(e);
+    }
+
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        SetValue(IsKeyboardNavigationActivePropertyKey, true);
         var mods = Keyboard.Modifiers;
         bool ctrl = (mods & ModifierKeys.Control) != 0;
         bool shift = (mods & ModifierKeys.Shift) != 0;

@@ -29,92 +29,58 @@
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <sys:Int32 x:Key="GridColumns">6</sys:Int32>
 
-        <Style x:Key="HeaderIconButtonStyle" TargetType="Button">
+        <!-- Native Fluent subtle buttons (no custom ControlTemplate) -->
+        <Style x:Key="HeaderIconButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style.Resources>
+                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{DynamicResource SubtleFillColorSecondary}"/>
+                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{DynamicResource SubtleFillColorTertiary}"/>
+                <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
+            </Style.Resources>
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
             <Setter Property="FontSize" Value="14"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
-                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.45"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
-        <Style x:Key="AddButtonStyle" TargetType="Button">
+        <Style x:Key="AddButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style.Resources>
+                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{DynamicResource SubtleFillColorSecondary}"/>
+                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{DynamicResource SubtleFillColorTertiary}"/>
+                <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
+            </Style.Resources>
             <Setter Property="Height" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
-        <Style x:Key="AppItemButtonStyle" TargetType="Button">
+        <Style x:Key="AppItemButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Stretch"/>
-            <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
             <Setter Property="AutomationProperties.HelpText" Value="{Binding Path}"/>
             <Setter Property="Template">
@@ -132,9 +98,6 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="ItemBorder" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -160,7 +123,6 @@
                     Background="Transparent"
                     BorderThickness="1"
                     BorderBrush="Transparent"
-                    Cursor="Hand"
                     AllowDrop="True"
                     PreviewMouseLeftButtonDown="AppItem_MouseLeftButtonDown"
                     PreviewMouseMove="AppTile_MouseMove"
@@ -247,7 +209,6 @@
                     Background="Transparent"
                     BorderThickness="1"
                     BorderBrush="Transparent"
-                    Cursor="Hand"
                     Click="AppItem_Click"
                     GotKeyboardFocus="AppItem_GotKeyboardFocus"
                     ContextMenuOpening="AppItem_ContextMenuOpening">
@@ -362,15 +323,15 @@
                     <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="Transparent"/>
                     <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
                     <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
-                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#1FFFFFFF"/>
-                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#18000000"/>
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{DynamicResource SubtleFillColorSecondary}"/>
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{DynamicResource SubtleFillColorTertiary}"/>
                     <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
                     <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent"/>
                     <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent"/>
                     <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
                     <SolidColorBrush x:Key="TextControlButtonBackground" Color="Transparent"/>
-                    <SolidColorBrush x:Key="TextControlButtonBackgroundPointerOver" Color="#1FFFFFFF"/>
-                    <SolidColorBrush x:Key="TextControlButtonBackgroundPressed" Color="#18000000"/>
+                    <SolidColorBrush x:Key="TextControlButtonBackgroundPointerOver" Color="{DynamicResource SubtleFillColorSecondary}"/>
+                    <SolidColorBrush x:Key="TextControlButtonBackgroundPressed" Color="{DynamicResource SubtleFillColorTertiary}"/>
                     <SolidColorBrush x:Key="TextControlButtonBorderBrushPointerOver" Color="Transparent"/>
                     <SolidColorBrush x:Key="TextControlButtonBorderBrushPressed" Color="Transparent"/>
                     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">

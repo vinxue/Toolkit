@@ -18,12 +18,12 @@ public partial class PreferencesDialog : Window
         ApplyPageDisplayButton.IsEnabled = onPageDisplayChanged != null;
 
         var settings = AppSettings.Current;
-        HandToolSelectTextCheckBox.IsChecked = settings.HandToolSelectsText;
+        HandToolSelectTextToggle.IsChecked = settings.HandToolSelectsText;
 
         PageLayoutComboBox.SelectedIndex = settings.TwoPage ? 1 : 0;
-        CoverPageCheckBox.IsChecked = settings.CoverPage;
+        CoverPageToggle.IsChecked = settings.CoverPage;
         CoverPageCard.IsEnabled = settings.TwoPage;
-        ContinuousCheckBox.IsChecked = settings.Continuous;
+        ContinuousToggle.IsChecked = settings.Continuous;
         DefaultZoomComboBox.SelectedIndex = settings.DefaultZoom switch
         {
             "FitPage" => 1,
@@ -72,7 +72,7 @@ public partial class PreferencesDialog : Window
     private void OnHandToolSelectTextChanged(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
-        AppSettings.Current.HandToolSelectsText = HandToolSelectTextCheckBox.IsChecked == true;
+        AppSettings.Current.HandToolSelectsText = HandToolSelectTextToggle.IsChecked == true;
         _saveSettings();
     }
 
@@ -88,14 +88,14 @@ public partial class PreferencesDialog : Window
     private void OnCoverPageChanged(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
-        AppSettings.Current.CoverPage = CoverPageCheckBox.IsChecked == true;
+        AppSettings.Current.CoverPage = CoverPageToggle.IsChecked == true;
         _saveSettings();
     }
 
     private void OnContinuousChanged(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
-        AppSettings.Current.Continuous = ContinuousCheckBox.IsChecked == true;
+        AppSettings.Current.Continuous = ContinuousToggle.IsChecked == true;
         _saveSettings();
     }
 

@@ -8,6 +8,7 @@
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
+        UseLayoutRounding="True"
         Background="Transparent">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="48"
@@ -18,8 +19,6 @@
     </shell:WindowChrome.WindowChrome>
 
     <Border Background="{DynamicResource LayerFillColorDefaultBrush}"
-            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1"
             Padding="20"
             MouseLeftButtonDown="Header_MouseLeftButtonDown">
         <StackPanel>
@@ -40,7 +39,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="PathBox" Grid.Column="0" Margin="0,0,8,0"/>
-                <Button Grid.Column="1" Content="Browse..." Padding="12,6" Click="Browse_Click"/>
+                <Button Grid.Column="1" Content="Browse…" Click="Browse_Click"/>
             </Grid>
 
             <TextBlock Text="Aliases (optional)" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,5"/>
@@ -50,9 +49,10 @@
             <TextBox x:Name="ArgumentsBox" Margin="0,0,0,18"/>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="Cancel" Padding="14,6" IsCancel="True" Margin="0,0,8,0"/>
+                <Button Content="Cancel" MinWidth="96" IsCancel="True" Margin="0,0,8,0"/>
                 <Button Content="Save"
                         Style="{DynamicResource AccentButtonStyle}"
+                        MinWidth="96"
                         IsDefault="True"
                         Click="Save_Click"/>
             </StackPanel>

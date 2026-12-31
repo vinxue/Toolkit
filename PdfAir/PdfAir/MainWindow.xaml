@@ -400,7 +400,7 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel>
-                                            <Grid x:Name="RecentRow">
+                                            <Grid x:Name="RecentRow" Background="Transparent">
                                                 <Grid.ContextMenu>
                                                     <ContextMenu FontFamily="{x:Static SystemFonts.MessageFontFamily}" FontSize="14">
                                                         <MenuItem Header="Open" Tag="{Binding FilePath}" Click="OnRecentClick" />
@@ -462,7 +462,7 @@
 
                                                 <!-- Hover quick actions -->
                                                 <StackPanel x:Name="RecentActions" Grid.Column="1" Orientation="Horizontal"
-                                                            VerticalAlignment="Center" Margin="2,0,6,0" Opacity="0">
+                                                            VerticalAlignment="Center" Margin="2,0,6,0" Opacity="0" IsHitTestVisible="False">
                                                     <Button Style="{StaticResource IconButton}" Content="&#xE838;" FontSize="14"
                                                             MinWidth="30" Height="30" Padding="0"
                                                             Tag="{Binding FilePath}" ToolTip="Reveal in Explorer"
@@ -479,10 +479,16 @@
                                         <DataTemplate.Triggers>
                                             <Trigger SourceName="RecentRow" Property="IsMouseOver" Value="True">
                                                 <Setter TargetName="RecentActions" Property="Opacity" Value="1" />
+                                                <Setter TargetName="RecentActions" Property="IsHitTestVisible" Value="True" />
                                             </Trigger>
-                                            <Trigger SourceName="RecentRow" Property="IsKeyboardFocusWithin" Value="True">
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=RecentRow}" Value="True" />
+                                                    <Condition Binding="{Binding IsKeyboardNavigationActive, RelativeSource={RelativeSource AncestorType={x:Type local:MainWindow}}}" Value="True" />
+                                                </MultiDataTrigger.Conditions>
                                                 <Setter TargetName="RecentActions" Property="Opacity" Value="1" />
-                                            </Trigger>
+                                                <Setter TargetName="RecentActions" Property="IsHitTestVisible" Value="True" />
+                                            </MultiDataTrigger>
                                             <DataTrigger Binding="{Binding IsLast}" Value="True">
                                                 <Setter TargetName="RowDivider" Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>

@@ -12,6 +12,12 @@ Run only the recent-files metadata and layout checks:
 dotnet run --project PdfAir/ImageSelectionTests -c Release -- --recent
 ```
 
+Run only Preferences defaults, switch interaction and layout checks:
+
+```powershell
+dotnet run --project PdfAir/ImageSelectionTests -c Release -- --preferences
+```
+
 The runner references the production reader and PDFium, generates temporary PDF
 fixtures, and exercises real document views in an isolated WPF application. The
 reader is built to the test project's private output directory so a running PDF
@@ -56,7 +62,12 @@ Checks cover:
 - Reloading retaining the current layout, zoom, rotation and hand tool without changing document defaults.
 - Switching preferences categories resetting the content scroll position.
 - User-sized preferences retaining their requested dimensions, with responsive content down to the declared minimum size and no horizontal text overflow.
-- Checkbox label hit testing, consistent text alignment and indicator insets, one save per toggle, and whole-row disabled feedback.
+- Native ToggleButton switches with independent 40x32-DIP hit targets and 40x20-DIP tracks; titles, descriptions, icons and row whitespace do not activate them.
+- Consistent text alignment and switch insets, one save per toggle, and whole-row disabled feedback while keyboard focus remains on the switch.
+- Space-key pressed feedback, native Toggle automation, rapid state reversal, pointer-over feedback, and disabled automation rejection in both on/off states.
+- Independent animated transforms across multiple switch instances, including opposite states after category and theme changes.
+- Switch motion policy honoring initial load, Windows client-area animation and high contrast, plus simulated high-contrast system-brush mapping without changing Windows settings.
+- Light/dark switch captures at regular and minimum window widths, including a retained on-state while the cover option is disabled.
 - Native maximize/minimize/restore covering the full monitor work area and preserving restored dimensions, without custom window sizing or permanent size caps.
 - Welcome drop outlines and backgrounds using matching eight-DIP corner radii in both themes.
 - Bookmark focus using the inherited Fluent focus template and theme brush, with its visible rectangle restricted to the header after expansion, width changes and parent/child focus transitions; item margins remain zero.

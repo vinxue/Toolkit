@@ -34,11 +34,14 @@ internal static class Program
     private static readonly List<object> OutlineFocusChecks = [];
     private static readonly List<object> PasswordLayoutChecks = [];
     private static readonly List<object> RecentLayoutChecks = [];
+    private static readonly List<object> SettingsSwitchChecks = [];
 
     [STAThread]
     private static int Main(string[] args)
     {
         bool recentOnly = args.Contains("--recent");
+        bool preferencesOnly = args.Contains("--preferences");
+        bool passwordOnly = args.Contains("--password");
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
 #pragma warning disable WPF0001
         application.ThemeMode = ThemeMode.Light;
@@ -55,14 +58,20 @@ internal static class Program
         var errors = new List<Exception>();
         application.DispatcherUnhandledException += (_, args) => { errors.Add(args.Exception); args.Handled = true; };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        var work = RunAsync(errors, recentOnly);
+        var work = RunAsync(errors, recentOnly, preferencesOnly, passwordOnly);
         var frame = new DispatcherFrame();
         _ = work.ContinueWith(_ => application.Dispatcher.BeginInvoke(() => frame.Continue = false));
         Dispatcher.PushFrame(frame);
         try
         {
             work.GetAwaiter().GetResult();
-            Console.WriteLine(JsonSerializer.Serialize(recentOnly ? (object)new
+            Console.WriteLine(JsonSerializer.Serialize(passwordOnly ? (object)new
+            {
+                passed = true, scope = "password", passwordLayoutChecks = PasswordLayoutChecks,
+            } : preferencesOnly ? (object)new
+            {
+                passed = true, scope = "preferences", switchOnlyHitTargets = true, settingsSwitchChecks = SettingsSwitchChecks,
+            } : recentOnly ? (object)new
             {
                 passed = true, scope = "recent", welcomeButtonsFillRows = true, recentFileSizes = true, recentLayoutChecks = RecentLayoutChecks,
             } : new
@@ -71,8 +80,8 @@ internal static class Program
                 rotatedPage = true, pageUnchanged = true, selectionExclusive = true,
                 contextMenuTarget = true,
                 documentDefaultsIsolated = true,
-                preferencesCompactLayout = true, fullRowCheckBoxes = true, disabledRowFeedback = true,
-                preferencesMaximizedBounds = true, checkBoxInsets = true,
+                preferencesCompactLayout = true, switchOnlyHitTargets = true, disabledRowFeedback = true,
+                preferencesMaximizedBounds = true, switchInsets = true,
                 imageClipping = true, hiddenImagesExcluded = true, reloadViewState = true, categoryScrollReset = true,
                 pendingCopyAndSaveClose = true, pendingDocumentSwitch = true,
                 completedReadAfterUnload = true, clipboardWritten = false, userSettingsAccessed = false,
@@ -88,6 +97,7 @@ internal static class Program
                 outlineFocusChecks = OutlineFocusChecks,
                 passwordLayoutChecks = PasswordLayoutChecks,
                 recentFileSizes = true, recentLayoutChecks = RecentLayoutChecks,
+                settingsSwitchChecks = SettingsSwitchChecks,
             }, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
         }
@@ -98,16 +108,31 @@ internal static class Program
         }
     }
 
-    private static async Task RunAsync(List<Exception> errors, bool recentOnly)
+    private static async Task RunAsync(List<Exception> errors, bool recentOnly, bool preferencesOnly, bool passwordOnly)
     {
         string directory = Path.Combine(Path.GetTempPath(), "PdfAirImages-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {
+            if (passwordOnly)
+            {
+                await TestPasswordLayoutAsync();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (errors.Count > 0) throw new AggregateException("Unexpected dispatcher exceptions.", errors);
+                return;
+            }
             TestDefaultZoomMapping();
             TestImageEncoders();
             string path = Path.Combine(directory, "images.pdf");
             WritePdf(path, rotation: 0);
+            if (preferencesOnly)
+            {
+                await TestPreferenceDefaultsAsync(path);
+                await TestPreferenceLayoutAsync();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (errors.Count > 0) throw new AggregateException("Unexpected dispatcher exceptions.", errors);
+                return;
+            }
             if (recentOnly)
             {
                 await TestRecentFileSizesAsync(directory);
@@ -151,6 +176,68 @@ internal static class Program
         }
     }
 
+    private static async Task TestPasswordActionsAsync()
+    {
+        var owner = new Window
+        {
+            Width = 900, Height = 600, ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+        };
+        try
+        {
+            owner.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            foreach (var action in new[]
+            {
+                (Name: "Enter", Key: "\r", Expected: true),
+                (Name: "Escape", Key: "\u001b", Expected: false),
+                (Name: "Cancel", Key: "", Expected: false),
+            })
+            {
+                var dialog = (PasswordDialog)Activator.CreateInstance(typeof(PasswordDialog), PrivateInstance,
+                    null, ["design-review.pdf", false], null)!;
+                dialog.Owner = owner;
+                dialog.ShowActivated = false;
+                Exception? failure = null;
+                _ = dialog.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                {
+                    try
+                    {
+                        Require(GetWindowRect(new WindowInteropHelper(dialog).Handle, out var dialogBounds),
+                            "Cannot read password window bounds.");
+                        Require(GetWindowRect(new WindowInteropHelper(owner).Handle, out var ownerBounds),
+                            "Cannot read password owner bounds.");
+                        double horizontalOffset = (dialogBounds.Left + dialogBounds.Right - ownerBounds.Left - ownerBounds.Right) / 2.0;
+                        double verticalOffset = (dialogBounds.Top + dialogBounds.Bottom - ownerBounds.Top - ownerBounds.Bottom) / 2.0;
+                        Require(Math.Abs(horizontalOffset) <= 3 && Math.Abs(verticalOffset) <= 3,
+                            $"Password dialog center offset: {horizontalOffset}, {verticalOffset} pixels.");
+                        var password = (PasswordBox)dialog.FindName("PasswordInput");
+                        password.Password = "test-password";
+                        if (action.Key.Length > 0)
+                        {
+                            var scope = PresentationSource.FromVisual(dialog);
+                            Require(AccessKeyManager.IsKeyRegistered(scope, action.Key),
+                                $"Password dialog has no {action.Name} action registered.");
+                            AccessKeyManager.ProcessKey(scope, action.Key, false);
+                        }
+                        else
+                        {
+                            var actions = ((DockPanel)dialog.Content).Children.OfType<Grid>().Single();
+                            var cancel = (Button)actions.Children[1];
+                            typeof(Button).GetMethod("OnClick", PrivateInstance)!.Invoke(cancel, null);
+                        }
+                    }
+                    catch (Exception exception) { failure = exception; }
+                    finally { if (dialog.IsVisible) dialog.Close(); }
+                }));
+                bool? result = dialog.ShowDialog();
+                if (failure is not null) throw new InvalidOperationException($"Password {action.Name} failed.", failure);
+                Require(result == action.Expected, $"Password {action.Name} returned the wrong modal result.");
+            }
+        }
+        finally { owner.Close(); }
+    }
+
     private static async Task TestPasswordLayoutAsync()
     {
         var application = Application.Current;
@@ -179,33 +266,62 @@ internal static class Program
                         dialog.Show();
                         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                         dialog.UpdateLayout();
-                        var content = (StackPanel)dialog.Content;
+                        var surface = (DockPanel)dialog.Content;
+                        var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(dialog);
+                        Require(chrome is null && dialog.WindowStyle == WindowStyle.SingleBorderWindow &&
+                            Math.Abs(dialog.ActualWidth - 480) <= 1 &&
+                            dialog.ActualHeight > surface.ActualHeight &&
+                            dialog.ResizeMode == ResizeMode.NoResize &&
+                            dialog.WindowStartupLocation == WindowStartupLocation.CenterOwner,
+                            "Password dialog must be a 480-DIP, owner-centered window with a system title bar.");
+                        var contentArea = surface.Children.OfType<Border>().Single();
+                        var content = (StackPanel)contentArea.Child;
                         var heading = (TextBlock)content.Children[0];
                         var message = (TextBlock)dialog.FindName("MessageText");
                         var password = (PasswordBox)dialog.FindName("PasswordInput");
                         var error = (TextBlock)dialog.FindName("ErrorText");
-                        var actions = (StackPanel)content.Children[content.Children.Count - 1];
-                        double Top(FrameworkElement element) => element.TranslatePoint(new Point(), content).Y;
+                        var actions = surface.Children.OfType<Grid>().Single();
+                        var open = (Button)actions.Children[0];
+                        var cancel = (Button)actions.Children[1];
+                        double Top(FrameworkElement element) => element.TranslatePoint(new Point(), surface).Y;
                         double headingGap = Top(message) - Top(heading) - heading.ActualHeight;
                         double inputGap = Top(password) - Top(message) - message.ActualHeight;
                         FrameworkElement lastField = state.Retry ? error : password;
                         double actionGap = Top(actions) - Top(lastField) - lastField.ActualHeight;
-                        Require(content.Margin == new Thickness(24) && Math.Abs(headingGap - 16) <= 1 &&
-                            inputGap >= 15 && actionGap >= 23, "Password dialog spacing lost its content grouping.");
+                        double buttonGap = cancel.TranslatePoint(new Point(), actions).X - open.ActualWidth;
+                        Require(contentArea.Padding == new Thickness(24) && actions.Margin == new Thickness(24) &&
+                            Math.Abs(headingGap - 16) <= 1 && inputGap >= 15 && Math.Abs(actionGap - 49) <= 1,
+                            "Password dialog spacing lost its content and command-area grouping.");
+                        Require(contentArea.BorderThickness == new Thickness(0, 0, 0, 1) &&
+                            Equals(contentArea.BorderBrush, dialog.FindResource("ContentDialogSeparatorBorderBrush")) &&
+                            Equals(contentArea.Background, dialog.FindResource("ContentDialogTopOverlay")) &&
+                            Equals(surface.Background, dialog.FindResource("ContentDialogBackground")),
+                            "Password dialog is not using the Fluent dialog layers.");
+                        Require(Math.Abs(open.ActualWidth - cancel.ActualWidth) <= 1 && Math.Abs(buttonGap - 8) <= 1 &&
+                            Math.Abs(open.ActualWidth + cancel.ActualWidth + buttonGap - actions.ActualWidth) <= 1 &&
+                            open.ActualHeight == cancel.ActualHeight && open.ActualHeight >= 32,
+                            "Password dialog buttons must fill equal-width columns with an 8-DIP gap.");
+                        Require(Equals(open.Content, "Open") && Equals(cancel.Content, "Cancel") &&
+                            open.IsDefault && cancel.IsCancel &&
+                            Equals(open.Style, dialog.FindResource("AccentButtonStyle")) &&
+                            ReferenceEquals(FocusManager.GetFocusedElement(dialog), password),
+                            "Password dialog changed action order, default actions or initial input focus.");
                         Require(dialog.SizeToContent == SizeToContent.Height &&
                             error.Visibility == (state.Retry ? Visibility.Visible : Visibility.Collapsed) &&
                             message.Text.Contains(state.FileName) && password.Password.Length == 0,
                             "Password dialog layout changed its content or retry behavior.");
-                        Require(Top(actions) + actions.ActualHeight <= content.ActualHeight + 1,
+                        Require(Top(actions) + actions.ActualHeight + actions.Margin.Bottom <= surface.ActualHeight + 1,
                             "Password dialog actions extend outside the content area.");
-                        var size = new Size(content.ActualWidth + content.Margin.Left + content.Margin.Right,
-                            content.ActualHeight + content.Margin.Top + content.Margin.Bottom);
+                        var size = surface.RenderSize;
                         var visual = new DrawingVisual();
                         using (var context = visual.RenderOpen())
                         {
                             context.DrawRectangle((Brush)dialog.FindResource("SolidBackgroundFillColorBaseBrush"), null, new Rect(size));
-                            context.DrawRectangle(new VisualBrush(content), null,
-                                new Rect(content.Margin.Left, content.Margin.Top, content.ActualWidth, content.ActualHeight));
+                            context.DrawRectangle(new VisualBrush(surface)
+                            {
+                                ViewboxUnits = BrushMappingMode.Absolute,
+                                Viewbox = new Rect(size),
+                            }, null, new Rect(size));
                         }
                         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
                         bitmap.Render(visual);
@@ -213,11 +329,17 @@ internal static class Program
                         var encoder = new PngBitmapEncoder();
                         encoder.Frames.Add(BitmapFrame.Create(bitmap));
                         using (var output = File.Create(capture)) encoder.Save(output);
-                        PasswordLayoutChecks.Add(new { theme = theme.ToString(), state = state.Name, headingGap, inputGap, actionGap, capture });
+                        PasswordLayoutChecks.Add(new
+                        {
+                            theme = theme.ToString(), state = state.Name, headingGap, inputGap, actionGap,
+                            windowWidth = dialog.ActualWidth, windowStyle = dialog.WindowStyle.ToString(),
+                            buttonWidth = open.ActualWidth, buttonGap, capture,
+                        });
                     }
                     finally { dialog.Close(); }
                 }
             }
+            await TestPasswordActionsAsync();
         }
         finally
         {
@@ -934,6 +1056,7 @@ internal static class Program
                     var buttons = VisualElements(recent).OfType<Button>()
                         .Where(button => ReferenceEquals(button.Style, window.Resources["WelcomeFileButton"])).ToList();
                     Require(buttons.Count == 2, "The recent-file fixture was not realized.");
+                    await TestRecentActionVisibilityAsync(window, buttons[0], drop);
                     double? datePosition = null;
                     foreach (var button in buttons)
                     {
@@ -995,6 +1118,69 @@ internal static class Program
 #pragma warning disable WPF0001
             Application.Current.ThemeMode = previousTheme;
 #pragma warning restore WPF0001
+        }
+    }
+
+    private static async Task TestRecentActionVisibilityAsync(MainWindow window, Button fileButton, Button outside)
+    {
+        var row = (Grid)fileButton.Parent;
+        var actions = row.Children.OfType<StackPanel>().Single(panel => panel.Name == "RecentActions");
+        var hoverKey = (DependencyPropertyKey)typeof(UIElement)
+            .GetField("IsMouseOverPropertyKey", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var source = PresentationSource.FromVisual(window)!;
+        window.Activate();
+        Require(fileButton.Focus(), "The recent-file button could not receive focus.");
+        try
+        {
+            fileButton.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = Mouse.PreviewMouseDownEvent,
+            });
+            row.SetValue(hoverKey, true);
+            await CheckAsync(true, "Hover did not reveal the recent actions.");
+            row.SetValue(hoverKey, false);
+            outside.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = Mouse.PreviewMouseUpEvent,
+            });
+            await CheckAsync(false, "A canceled mouse click left the recent actions visible.");
+            Require(fileButton.IsKeyboardFocused, "Hiding recent actions cleared the file button's focus.");
+            var actionPoint = actions.TranslatePoint(new Point(actions.ActualWidth / 2, actions.ActualHeight / 2), row);
+            Require(ReferenceEquals(row.InputHitTest(actionPoint), row),
+                "The hidden action area did not retain the row's hover target.");
+
+            fileButton.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Tab)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            });
+            await CheckAsync(true, "Keyboard navigation did not reveal the focused row's actions.");
+            Require(fileButton.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)) &&
+                actions.IsKeyboardFocusWithin, "Tab navigation could not reach the recent actions.");
+            await CheckAsync(true, "Recent actions disappeared when an action received keyboard focus.");
+            Require(outside.Focus(), "Focus could not leave the recent row.");
+            await CheckAsync(false, "Recent actions remained visible after keyboard focus left.");
+
+            row.SetValue(hoverKey, true);
+            var action = actions.Children.OfType<Button>().First();
+            action.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = Mouse.PreviewMouseDownEvent,
+            });
+            Require(action.Focus(), "The hovered recent action could not receive focus.");
+            await CheckAsync(true, "Switching to the mouse hid actions while the row was hovered.");
+            row.SetValue(hoverKey, false);
+            await CheckAsync(false, "Mouse focus on an action kept it visible after leaving the row.");
+        }
+        finally
+        {
+            row.SetValue(hoverKey, false);
+            outside.Focus();
+        }
+
+        async Task CheckAsync(bool visible, string message)
+        {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(actions.Opacity == (visible ? 1 : 0) && actions.IsHitTestVisible == visible, message);
         }
     }
 
@@ -1603,8 +1789,8 @@ internal static class Program
                 new object?[] { apply, (Action)(() => saved++) }, null)!;
             Require(saved == 0 && applied == 0, "Opening preferences changed settings or the document.");
             ((ComboBox)dialog.FindName("PageLayoutComboBox")).SelectedIndex = 1;
-            ((CheckBox)dialog.FindName("CoverPageCheckBox")).IsChecked = true;
-            ((CheckBox)dialog.FindName("ContinuousCheckBox")).IsChecked = false;
+            ((ToggleButton)dialog.FindName("CoverPageToggle")).IsChecked = true;
+            ((ToggleButton)dialog.FindName("ContinuousToggle")).IsChecked = false;
             Require(saved == 3 && applied == 0 && !view.IsTwoPage && !view.IsCoverPage && view.IsContinuous,
                 "Changing defaults altered the existing document.");
             newPane = new DocumentPane(await PdfDocument.OpenAsync(path, null));
@@ -1696,8 +1882,8 @@ internal static class Program
             Require(scroll.VerticalOffset == 0, "Switching categories retained the previous scroll offset.");
             scroll.MaxHeight = previousScrollMaxHeight;
             var coverCard = (Border)dialog.FindName("CoverPageCard");
-            var cover = (CheckBox)dialog.FindName("CoverPageCheckBox");
-            var coverToggle = (IToggleProvider)new CheckBoxAutomationPeer(cover).GetPattern(PatternInterface.Toggle)!;
+            var cover = (ToggleButton)dialog.FindName("CoverPageToggle");
+            var coverToggle = (IToggleProvider)new ToggleButtonAutomationPeer(cover).GetPattern(PatternInterface.Toggle)!;
             Require(!coverCard.IsEnabled && !cover.IsEnabled && coverCard.Opacity < 1,
                 "The disabled cover option did not dim its whole row.");
             bool rejected = false;
@@ -1707,35 +1893,51 @@ internal static class Program
             ((ComboBox)dialog.FindName("PageLayoutComboBox")).SelectedIndex = 1;
             Require(coverCard.IsEnabled && cover.IsEnabled && coverCard.Opacity == 1,
                 "The cover row did not re-enable after choosing two pages.");
-            foreach (string name in new[] { "HandToolSelectTextCheckBox", "CoverPageCheckBox", "ContinuousCheckBox" })
+            foreach (string name in new[] { "HandToolSelectTextToggle", "CoverPageToggle", "ContinuousToggle" })
             {
-                categories.SelectedIndex = name == "HandToolSelectTextCheckBox" ? 0 : 1;
-                var checkBox = (CheckBox)dialog.FindName(name);
-                checkBox.BringIntoView();
+                categories.SelectedIndex = name == "HandToolSelectTextToggle" ? 0 : 1;
+                var toggle = (ToggleButton)dialog.FindName(name);
+                toggle.BringIntoView();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                var parent = (Border)checkBox.Parent;
-                double contentWidth = parent.ActualWidth - parent.Padding.Left - parent.Padding.Right -
-                    parent.BorderThickness.Left - parent.BorderThickness.Right;
-                Require(Math.Abs(checkBox.ActualWidth - contentWidth) <= 1, $"{name} does not fill the padded setting row.");
-                var title = VisualElements(checkBox).OfType<TextBlock>().First(text => text.Text.Length > 5);
+                var row = (Grid)toggle.Parent;
+                var parent = (Border)row.Parent;
+                Require(toggle.ActualWidth == 40 && toggle.ActualHeight >= 32 && toggle.Content == null,
+                    $"{name} does not have an independent switch hit target.");
+                var title = VisualElements(row).OfType<TextBlock>().First(text => text.Text.Length > 5);
                 double titleInset = title.TranslatePoint(new Point(), parent).X;
                 double expectedTitleInset = parent.BorderThickness.Left + parent.Padding.Left + 32 + 4;
                 Require(Math.Abs(titleInset - expectedTitleInset) <= 2,
                     $"{name} title is shifted: {titleInset}; expected {expectedTitleInset}.");
-                var indicator = (FrameworkElement)checkBox.Template.FindName("ControlBorderIconPresenter", checkBox);
+                var indicator = (FrameworkElement)toggle.Template.FindName("SwitchTrack", toggle);
                 var indicatorBounds = indicator.TransformToAncestor(parent).TransformBounds(new Rect(new Point(), indicator.RenderSize));
                 double rightInset = parent.ActualWidth - indicatorBounds.Right;
                 Require(rightInset >= 16 && rightInset <= 20, $"{name} indicator has incorrect right padding: {rightInset}.");
-                var point = title.TranslatePoint(new Point(title.ActualWidth / 2, title.ActualHeight / 2), dialog);
-                Require(HasAncestor(dialog.InputHitTest(point) as DependencyObject, checkBox),
-                    $"Clicking the label would not reach {name}.");
-                bool? wasChecked = checkBox.IsChecked;
+                foreach (var text in VisualElements(row).OfType<TextBlock>().Where(text => text.IsVisible))
+                {
+                    var point = text.TranslatePoint(new Point(text.ActualWidth / 2, text.ActualHeight / 2), dialog);
+                    Require(!HasAncestor(dialog.InputHitTest(point) as DependencyObject, toggle),
+                        $"Clicking the title, description or icon would toggle {name}.");
+                }
+                var gap = toggle.TranslatePoint(new Point(-8, toggle.ActualHeight / 2), dialog);
+                Require(!HasAncestor(dialog.InputHitTest(gap) as DependencyObject, toggle),
+                    $"Clicking the setting row's empty space would toggle {name}.");
+                var switchPoint = toggle.TranslatePoint(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2), dialog);
+                Require(HasAncestor(dialog.InputHitTest(switchPoint) as DependencyObject, toggle),
+                    $"The switch area of {name} is not clickable.");
+                Require(indicator.ActualWidth == 40 && indicator.ActualHeight == 20 && !toggle.IsThreeState && toggle.FocusVisualStyle != null,
+                    $"{name} lost its switch dimensions or native focus behavior.");
+                bool? wasChecked = toggle.IsChecked;
                 int beforeSave = saved;
-                ((IToggleProvider)new CheckBoxAutomationPeer(checkBox).GetPattern(PatternInterface.Toggle)!).Toggle();
-                Require(checkBox.IsChecked != wasChecked && saved == beforeSave + 1,
+                ((IToggleProvider)new ToggleButtonAutomationPeer(toggle).GetPattern(PatternInterface.Toggle)!).Toggle();
+                Require(toggle.IsChecked != wasChecked && saved == beforeSave + 1,
                     $"{name} did not toggle and persist exactly once.");
+                await WaitForSwitchStateAsync(toggle);
+                var thumb = (FrameworkElement)toggle.Template.FindName("SwitchThumb", toggle);
+                Require(Math.Abs(((TranslateTransform)thumb.RenderTransform).X - (toggle.IsChecked == true ? 9 : -9)) < 0.1,
+                    $"{name} thumb did not follow its checked state.");
             }
 
+            await TestSwitchVisualStatesAsync(dialog, () => saved);
             dialog.Width = 840;
             dialog.Height = 560;
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -1763,6 +1965,169 @@ internal static class Program
         }
     }
 
+    private static async Task TestSwitchVisualStatesAsync(Window dialog, Func<int> saveCount)
+    {
+        var policy = typeof(ToggleSwitchVisualStateManager).GetMethod("ShouldAnimate", BindingFlags.Static | BindingFlags.NonPublic)!;
+        foreach (var (requested, loaded, enabled, contrast, expected) in new[]
+        {
+            (true, true, true, false, true), (false, true, true, false, false),
+            (true, false, true, false, false), (true, true, false, false, false), (true, true, true, true, false),
+        })
+            Require((bool)policy.Invoke(null, [requested, loaded, enabled, contrast])! == expected,
+                "Switch motion did not honor startup, reduced-motion or high-contrast policy.");
+
+        var categories = (ListBox)dialog.FindName("CategoryList");
+        categories.SelectedIndex = 0;
+        var toggle = (ToggleButton)dialog.FindName("HandToolSelectTextToggle");
+        toggle.BringIntoView();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(ToggleSwitchVisualStateManager.GetAnimationsEnabled(toggle) == SystemParameters.ClientAreaAnimation &&
+            ToggleSwitchVisualStateManager.GetHighContrast(toggle) == SystemParameters.HighContrast,
+            "Switch policy bindings do not follow Windows settings.");
+        Require(!VisualElements(dialog).OfType<CheckBox>().Any(), "Preferences retained an old checkbox.");
+        var peer = new ToggleButtonAutomationPeer(toggle);
+        Require(peer.GetAutomationControlType() == AutomationControlType.Button && !string.IsNullOrEmpty(peer.GetName()),
+            "The switch lost its native automation role or accessible name.");
+        var provider = (IToggleProvider)peer.GetPattern(PatternInterface.Toggle)!;
+        bool? original = toggle.IsChecked;
+        int before = saveCount();
+        toggle.Focus();
+        var source = PresentationSource.FromVisual(toggle)!;
+        toggle.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Space)
+            { RoutedEvent = Keyboard.KeyDownEvent });
+        var thumb = (Border)toggle.Template.FindName("SwitchThumb", toggle);
+        Require(toggle.IsPressed && thumb.Width == 17, "Space did not show the switch's pressed feedback.");
+        toggle.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Space)
+            { RoutedEvent = Keyboard.KeyUpEvent });
+        await WaitForSwitchStateAsync(toggle);
+        Require(toggle.IsChecked != original && saveCount() == before + 1,
+            "Space did not toggle and save exactly once.");
+        before = saveCount();
+        original = toggle.IsChecked;
+        provider.Toggle();
+        provider.Toggle();
+        await WaitForSwitchStateAsync(toggle);
+        Require(toggle.IsChecked == original && saveCount() == before + 2,
+            "Rapid switch changes lost the final state or duplicated persistence.");
+        var mouseOverKey = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        try
+        {
+            toggle.SetValue(mouseOverKey, true);
+            Require(thumb.Width == 14 && thumb.Height == 14, "The switch did not show its pointer-over feedback.");
+        }
+        finally { toggle.ClearValue(mouseOverKey); }
+
+        ToggleSwitchVisualStateManager.SetAnimationsEnabled(toggle, false);
+        provider.Toggle();
+        await WaitForSwitchStateAsync(toggle);
+        ToggleSwitchVisualStateManager.SetHighContrast(toggle, true);
+        var track = (Border)toggle.Template.FindName("SwitchTrack", toggle);
+        foreach (bool isOn in new[] { false, true })
+        {
+            toggle.IsChecked = isOn;
+            await WaitForSwitchStateAsync(toggle);
+            Require(((SolidColorBrush)track.Background).Color == (isOn ? SystemColors.HighlightColor : SystemColors.WindowColor) &&
+                ((SolidColorBrush)thumb.Background).Color == (isOn ? SystemColors.HighlightTextColor : SystemColors.WindowTextColor),
+                "High-contrast switch colors did not use Windows system colors.");
+        }
+        toggle.IsEnabled = false;
+        try
+        {
+            foreach (bool isOn in new[] { false, true })
+            {
+                toggle.IsChecked = isOn;
+                await WaitForSwitchStateAsync(toggle);
+                Require(((SolidColorBrush)track.BorderBrush).Color == SystemColors.GrayTextColor &&
+                    ((SolidColorBrush)thumb.Background).Color == (isOn ? SystemColors.WindowColor : SystemColors.GrayTextColor),
+                    "The disabled switch lost its high-contrast state feedback.");
+                int unchanged = saveCount();
+                bool rejected = false;
+                try { provider.Toggle(); }
+                catch (ElementNotEnabledException) { rejected = true; }
+                Require(rejected && saveCount() == unchanged, "Automation changed a disabled switch.");
+            }
+        }
+        finally { toggle.IsEnabled = true; }
+        toggle.ClearValue(ToggleSwitchVisualStateManager.AnimationsEnabledProperty);
+        toggle.ClearValue(ToggleSwitchVisualStateManager.HighContrastProperty);
+
+        var cover = (ToggleButton)dialog.FindName("CoverPageToggle");
+        var continuous = (ToggleButton)dialog.FindName("ContinuousToggle");
+        var layout = (ComboBox)dialog.FindName("PageLayoutComboBox");
+#pragma warning disable WPF0001
+        foreach (var theme in new[] { ThemeMode.Light, ThemeMode.Dark })
+        {
+            Application.Current.ThemeMode = theme;
+#pragma warning restore WPF0001
+            foreach (bool disabled in new[] { false, true })
+            {
+                dialog.Width = disabled ? dialog.MinWidth : 960;
+                dialog.Height = 680;
+                categories.SelectedIndex = 1;
+                layout.SelectedIndex = disabled ? 0 : 1;
+                cover.IsChecked = disabled;
+                continuous.IsChecked = true;
+                ((ScrollViewer)dialog.FindName("SettingsScroll")).ScrollToTop();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                await WaitForSwitchStateAsync(cover);
+                await WaitForSwitchStateAsync(continuous);
+                var coverThumb = (FrameworkElement)cover.Template.FindName("SwitchThumb", cover);
+                var continuousThumb = (FrameworkElement)continuous.Template.FindName("SwitchThumb", continuous);
+                Require(!ReferenceEquals(coverThumb.RenderTransform, continuousThumb.RenderTransform) &&
+                    Math.Abs(((TranslateTransform)coverThumb.RenderTransform).X - (cover.IsChecked == true ? 9 : -9)) < 0.1 &&
+                    Math.Abs(((TranslateTransform)continuousThumb.RenderTransform).X - 9) < 0.1,
+                    "Switch instances shared an animated transform or overwrote another switch's state.");
+                dialog.UpdateLayout();
+                var content = (FrameworkElement)dialog.Content;
+                var visual = new DrawingVisual();
+                using (var context = visual.RenderOpen())
+                {
+                    context.DrawRectangle((Brush)dialog.FindResource("SolidBackgroundFillColorBaseBrush"), null, new Rect(content.RenderSize));
+                    context.DrawRectangle(new VisualBrush(content)
+                    {
+                        ViewboxUnits = BrushMappingMode.Absolute,
+                        Viewbox = new Rect(content.RenderSize),
+                        Stretch = Stretch.Fill,
+                    }, null, new Rect(content.RenderSize));
+                }
+                var dpi = VisualTreeHelper.GetDpi(content);
+                var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * dpi.DpiScaleX),
+                    (int)Math.Ceiling(content.ActualHeight * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+                bitmap.Render(visual);
+                string capture = Path.Combine(Path.GetTempPath(), $"PdfAir-settings-switch-{theme}-{disabled}-{Guid.NewGuid():N}.png");
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using (var output = File.Create(capture)) encoder.Save(output);
+                SettingsSwitchChecks.Add(new { theme = theme.ToString(), disabledCover = disabled, width = dialog.ActualWidth, capture });
+            }
+        }
+    }
+
+    private static async Task WaitForSwitchStateAsync(ToggleButton toggle)
+    {
+        double expected = toggle.IsChecked == true ? 9 : -9;
+        bool IsAtTarget() => toggle.Template.FindName("SwitchThumb", toggle) is FrameworkElement
+            { RenderTransform: TranslateTransform transform } && Math.Abs(transform.X - expected) < 0.1;
+        if (IsAtTarget()) return;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler rendering = (_, _) =>
+        {
+            if (IsAtTarget()) finished.TrySetResult();
+        };
+        CompositionTarget.Rendering += rendering;
+        try
+        {
+            toggle.InvalidateVisual();
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (TimeoutException exception)
+        {
+            var current = (FrameworkElement)toggle.Template.FindName("SwitchThumb", toggle);
+            throw new InvalidOperationException($"{toggle.Name}: checked={toggle.IsChecked}, visible={toggle.IsVisible}, offset={((TranslateTransform)current.RenderTransform).X}, expected={expected}.", exception);
+        }
+        finally { CompositionTarget.Rendering -= rendering; }
+    }
+
     private static void AssertMaximizedBounds(Window window)
     {
         var handle = new WindowInteropHelper(window).Handle;
@@ -1788,6 +2153,9 @@ internal static class Program
 
     [DllImport("user32.dll")]
     private static extern bool GetMonitorInfo(IntPtr monitor, ref NativeMonitorInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr handle, out NativeBounds bounds);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr handle, uint attribute, out NativeBounds bounds, int size);
