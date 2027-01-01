@@ -127,6 +127,7 @@ internal static class Program
             WritePdf(path, rotation: 0);
             if (preferencesOnly)
             {
+                await TestStandaloneSwitchModuleAsync();
                 await TestPreferenceDefaultsAsync(path);
                 await TestPreferenceLayoutAsync();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -141,6 +142,7 @@ internal static class Program
                 if (errors.Count > 0) throw new AggregateException("Unexpected dispatcher exceptions.", errors);
                 return;
             }
+            await TestStandaloneSwitchModuleAsync();
             await TestPasswordLayoutAsync();
             await BenchmarkSearchInputAsync(directory);
             await TestViewportPresentationAsync(path);
@@ -1884,8 +1886,10 @@ internal static class Program
             var coverCard = (Border)dialog.FindName("CoverPageCard");
             var cover = (ToggleButton)dialog.FindName("CoverPageToggle");
             var coverToggle = (IToggleProvider)new ToggleButtonAutomationPeer(cover).GetPattern(PatternInterface.Toggle)!;
-            Require(!coverCard.IsEnabled && !cover.IsEnabled && coverCard.Opacity < 1,
-                "The disabled cover option did not dim its whole row.");
+            Require(!coverCard.IsEnabled && !cover.IsEnabled && coverCard.Opacity == 1 &&
+                VisualElements(coverCard).OfType<TextBlock>().All(text =>
+                    ReferenceEquals(text.Foreground, dialog.FindResource("TextFillColorDisabledBrush"))),
+                "The disabled cover option must use disabled text colors without dimming its switch again.");
             bool rejected = false;
             try { coverToggle.Toggle(); }
             catch (ElementNotEnabledException) { rejected = true; }
@@ -2021,12 +2025,15 @@ internal static class Program
         provider.Toggle();
         await WaitForSwitchStateAsync(toggle);
         ToggleSwitchVisualStateManager.SetHighContrast(toggle, true);
-        var track = (Border)toggle.Template.FindName("SwitchTrack", toggle);
+        var track = (System.Windows.Shapes.Rectangle)toggle.Template.FindName("SwitchTrack", toggle);
+        var outline = (System.Windows.Shapes.Rectangle)toggle.Template.FindName("SwitchTrackOutline", toggle);
         foreach (bool isOn in new[] { false, true })
         {
             toggle.IsChecked = isOn;
             await WaitForSwitchStateAsync(toggle);
-            Require(((SolidColorBrush)track.Background).Color == (isOn ? SystemColors.HighlightColor : SystemColors.WindowColor) &&
+            Require(((SolidColorBrush)track.Fill).Color == (isOn ? SystemColors.HighlightColor : SystemColors.WindowColor) &&
+                outline.Visibility == Visibility.Visible &&
+                ((SolidColorBrush)outline.Stroke).Color == (isOn ? SystemColors.HighlightColor : SystemColors.WindowTextColor) &&
                 ((SolidColorBrush)thumb.Background).Color == (isOn ? SystemColors.HighlightTextColor : SystemColors.WindowTextColor),
                 "High-contrast switch colors did not use Windows system colors.");
         }
@@ -2037,7 +2044,7 @@ internal static class Program
             {
                 toggle.IsChecked = isOn;
                 await WaitForSwitchStateAsync(toggle);
-                Require(((SolidColorBrush)track.BorderBrush).Color == SystemColors.GrayTextColor &&
+                Require(outline.Visibility == Visibility.Visible && ((SolidColorBrush)outline.Stroke).Color == SystemColors.GrayTextColor &&
                     ((SolidColorBrush)thumb.Background).Color == (isOn ? SystemColors.WindowColor : SystemColors.GrayTextColor),
                     "The disabled switch lost its high-contrast state feedback.");
                 int unchanged = saveCount();
@@ -2059,6 +2066,9 @@ internal static class Program
         {
             Application.Current.ThemeMode = theme;
 #pragma warning restore WPF0001
+            categories.SelectedIndex = 0;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            await TestSwitchTrackRenderingAsync(toggle, theme.ToString());
             foreach (bool disabled in new[] { false, true })
             {
                 dialog.Width = disabled ? dialog.MinWidth : 960;
@@ -2101,6 +2111,151 @@ internal static class Program
                 SettingsSwitchChecks.Add(new { theme = theme.ToString(), disabledCover = disabled, width = dialog.ActualWidth, capture });
             }
         }
+    }
+
+    private static async Task TestStandaloneSwitchModuleAsync()
+    {
+        var window = new Window { Width = 240, Height = 120, ShowInTaskbar = false, ShowActivated = false };
+        window.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/PdfAir;component/Controls/ToggleSwitch/ToggleSwitch.xaml", UriKind.Relative),
+        });
+        var source = new ToggleButton { IsChecked = false };
+        var toggle = new ToggleButton { Style = (Style)window.FindResource("ToggleSwitchStyle") };
+        toggle.SetBinding(ToggleButton.IsCheckedProperty, new System.Windows.Data.Binding(nameof(ToggleButton.IsChecked))
+        {
+            Source = source,
+            Mode = System.Windows.Data.BindingMode.TwoWay,
+        });
+        var panel = new StackPanel();
+        panel.Children.Add(source);
+        panel.Children.Add(toggle);
+        window.Content = panel;
+        try
+        {
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(toggle.UseLayoutRounding && toggle.Template.FindName("SwitchTrack", toggle) != null &&
+                source.Template.FindName("SwitchTrack", source) == null,
+                "The standalone switch module is not self-contained or changed ordinary toggle buttons.");
+            source.IsChecked = true;
+            await WaitForSwitchStateAsync(toggle);
+            Require(toggle.IsChecked == true, "The standalone switch did not receive its bound value.");
+            ((IToggleProvider)new ToggleButtonAutomationPeer(toggle).GetPattern(PatternInterface.Toggle)!).Toggle();
+            await WaitForSwitchStateAsync(toggle);
+            Require(source.IsChecked == false, "The standalone switch did not update its two-way binding.");
+            await TestSwitchTrackRenderingAsync(toggle, "Standalone");
+        }
+        finally { window.Close(); }
+    }
+
+    private static async Task TestSwitchTrackRenderingAsync(ToggleButton toggle, string theme)
+    {
+        var mouseOverKey = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var pressedKey = (DependencyPropertyKey)typeof(ButtonBase).GetField("IsPressedPropertyKey", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        bool? original = toggle.IsChecked;
+        ToggleSwitchVisualStateManager.SetHighContrast(toggle, false);
+        try
+        {
+            foreach (bool isOn in new[] { false, true })
+            foreach (bool enabled in new[] { true, false })
+            foreach (string state in new[] { "Normal", "PointerOver", "Pressed" })
+            {
+                toggle.IsChecked = isOn;
+                toggle.IsEnabled = enabled;
+                toggle.SetValue(mouseOverKey, state != "Normal");
+                toggle.SetValue(pressedKey, enabled && state == "Pressed");
+                await WaitForSwitchStateAsync(toggle);
+                toggle.UpdateLayout();
+                var track = (System.Windows.Shapes.Rectangle)toggle.Template.FindName("SwitchTrack", toggle);
+                var outline = (System.Windows.Shapes.Rectangle)toggle.Template.FindName("SwitchTrackOutline", toggle);
+                Require(track.StrokeThickness == 0 && track.Stroke == null && outline.Fill == null && outline.StrokeThickness == 1 &&
+                    track.RenderSize == new Size(40, 20) && outline.RenderSize == track.RenderSize &&
+                    outline.Visibility == (isOn ? Visibility.Hidden : Visibility.Visible),
+                    $"{theme}/{isOn}/{enabled}/{state}: switch fill and outline are not independent full-size layers.");
+                string fillKey = isOn ? !enabled ? "AccentFillColorDisabledBrush" : state switch
+                {
+                    "PointerOver" => "AccentFillColorSecondaryBrush",
+                    "Pressed" => "AccentFillColorTertiaryBrush",
+                    _ => "AccentFillColorDefaultBrush",
+                } : !enabled ? "ControlAltFillColorDisabledBrush" : state switch
+                {
+                    "PointerOver" => "ControlAltFillColorTertiaryBrush",
+                    "Pressed" => "ControlAltFillColorQuarternaryBrush",
+                    _ => "ControlAltFillColorSecondaryBrush",
+                };
+                Require(ReferenceEquals(track.Fill, toggle.FindResource(fillKey)),
+                    $"{theme}/{isOn}/{enabled}/{state}: track uses the wrong theme brush.");
+                Require(ReferenceEquals(outline.Stroke, toggle.FindResource(enabled ?
+                    "ControlStrongStrokeColorDefaultBrush" : "ControlStrongStrokeColorDisabledBrush")),
+                    $"{theme}/{enabled}/{state}: outline uses the wrong theme brush.");
+                var thumb = (Border)toggle.Template.FindName("SwitchThumb", toggle);
+                string thumbKey = isOn ? enabled ? "TextOnAccentFillColorPrimaryBrush" : "TextOnAccentFillColorDisabledBrush" :
+                    enabled ? "TextFillColorSecondaryBrush" : "TextFillColorDisabledBrush";
+                Require(ReferenceEquals(thumb.Background, toggle.FindResource(thumbKey)),
+                    $"{theme}/{isOn}/{enabled}/{state}: thumb uses the wrong theme brush.");
+                var thumbBounds = thumb.TransformToVisual(track).TransformBounds(new Rect(thumb.RenderSize));
+                if (enabled && state == "Pressed")
+                    Require(thumb.Width == 17 && thumb.Height == 14 &&
+                        Math.Abs((isOn ? 40 - thumbBounds.Right : thumbBounds.Left) - 3) < 0.1,
+                        $"{theme}/{isOn}: pressing the switch did not preserve its 3-DIP outer inset: {thumbBounds}.");
+                else
+                    Require(thumb.HorizontalAlignment == HorizontalAlignment.Center && thumb.Margin == new Thickness(0) &&
+                        thumb.Width == (enabled && state == "PointerOver" ? 14 : 12),
+                        $"{theme}/{isOn}/{state}: the switch retained its pressed geometry.");
+                if (!isOn) continue;
+                foreach (double dpi in new[] { 96.0, 120.0, 144.0, 192.0 })
+                    AssertSwitchTrackCoverage(track, dpi, $"{theme}/{enabled}/{state}");
+            }
+            SettingsSwitchChecks.Add(new { theme, trackCoverage = true, dpi = new[] { 96, 120, 144, 192 } });
+        }
+        finally
+        {
+            toggle.ClearValue(mouseOverKey);
+            toggle.ClearValue(pressedKey);
+            toggle.ClearValue(UIElement.IsEnabledProperty);
+            toggle.IsChecked = original;
+            toggle.ClearValue(ToggleSwitchVisualStateManager.HighContrastProperty);
+        }
+    }
+
+    private static void AssertSwitchTrackCoverage(System.Windows.Shapes.Rectangle track, double dpi, string state)
+    {
+        var bounds = new Rect(track.RenderSize);
+        var actual = new DrawingVisual();
+        using (var context = actual.RenderOpen())
+            context.DrawRectangle(new VisualBrush(track)
+            {
+                ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = bounds,
+                Stretch = Stretch.Fill,
+            }, null, bounds);
+        var expected = new DrawingVisual();
+        using (var context = expected.RenderOpen())
+            context.DrawRoundedRectangle(track.Fill, null, bounds, 10, 10);
+        int width = (int)Math.Ceiling(bounds.Width * dpi / 96);
+        int height = (int)Math.Ceiling(bounds.Height * dpi / 96);
+        byte[] Render(DrawingVisual visual)
+        {
+            var bitmap = new RenderTargetBitmap(width, height, dpi, dpi, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var pixels = new byte[width * height * 4];
+            bitmap.CopyPixels(pixels, width * 4, 0);
+            return pixels;
+        }
+        byte[] actualPixels = Render(actual);
+        byte[] expectedPixels = Render(expected);
+        byte interiorAlpha = expectedPixels[((height / 2) * width + width / 2) * 4 + 3];
+        Require(interiorAlpha > 0, $"{state}: the reference track is blank.");
+        int compared = 0;
+        for (int index = 3; index < expectedPixels.Length; index += 4)
+        {
+            if (expectedPixels[index] != interiorAlpha) continue;
+            compared++;
+            Require(Math.Abs(actualPixels[index] - interiorAlpha) <= 2,
+                $"{state}/{dpi} DPI: track has an interior seam at ({index / 4 % width}, {index / 4 / width}); alpha {actualPixels[index]}, expected {interiorAlpha}.");
+        }
+        Require(compared > 200, $"{state}/{dpi} DPI: insufficient interior coverage samples.");
     }
 
     private static async Task WaitForSwitchStateAsync(ToggleButton toggle)

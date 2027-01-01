@@ -8,248 +8,111 @@
         UseLayoutRounding="True" WindowStartupLocation="CenterOwner"
         SizeChanged="OnWindowSizeChanged">
     <Window.Resources>
-        <Style x:Key="CategoryItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="FontSize" Value="13.5" />
-            <Setter Property="Height" Value="38" />
-            <Setter Property="Margin" Value="0,1" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="10,0,12,0">
-                            <Grid>
-                                <Border x:Name="Indicator" Width="3" Height="16" CornerRadius="1.5"
-                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-10,0,0,0"
-                                        Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
-                                <ContentPresenter VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                                <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                            </Trigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsSelected" Value="True" />
-                                    <Condition Property="IsMouseOver" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
-                            </MultiTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="PageHeader" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="22" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Margin" Value="2,0,0,18" />
-        </Style>
-        <Style x:Key="SectionTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Margin" Value="2,0,0,8" />
-        </Style>
-        <Style x:Key="SettingsCard" TargetType="Border">
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="16,14" />
-            <Setter Property="Margin" Value="0,0,0,4" />
-            <Setter Property="Background" Value="{DynamicResource LayerFillColorDefaultBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
-            <Style.Triggers>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Opacity" Value="0.55" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-        <Style x:Key="SettingsToggleSwitch" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
-            <Setter Property="HorizontalAlignment" Value="Right" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Width" Value="40" />
-            <Setter Property="IsThreeState" Value="False" />
-            <Setter Property="controls:ToggleSwitchVisualStateManager.AnimationsEnabled" Value="{Binding Path=(SystemParameters.ClientAreaAnimation), Mode=OneWay}" />
-            <Setter Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="{Binding Path=(SystemParameters.HighContrast), Mode=OneWay}" />
-            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="32" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Grid Background="Transparent" SnapsToDevicePixels="True">
-                            <VisualStateManager.CustomVisualStateManager>
-                                <controls:ToggleSwitchVisualStateManager />
-                            </VisualStateManager.CustomVisualStateManager>
-                            <VisualStateManager.VisualStateGroups>
-                                <VisualStateGroup x:Name="CheckStates">
-                                    <VisualStateGroup.Transitions>
-                                        <VisualTransition GeneratedDuration="0:0:0.12">
-                                            <VisualTransition.GeneratedEasingFunction>
-                                                <CubicEase EasingMode="EaseOut" />
-                                            </VisualTransition.GeneratedEasingFunction>
-                                        </VisualTransition>
-                                    </VisualStateGroup.Transitions>
-                                    <VisualState x:Name="Unchecked">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="SwitchThumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="-9" Duration="0" />
-                                        </Storyboard>
-                                    </VisualState>
-                                    <VisualState x:Name="Checked">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="SwitchThumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="9" Duration="0" />
-                                        </Storyboard>
-                                    </VisualState>
-                                </VisualStateGroup>
-                            </VisualStateManager.VisualStateGroups>
-                            <Grid Width="40" Height="20" VerticalAlignment="Center" IsHitTestVisible="False">
-                                <Border x:Name="SwitchTrack" Background="Transparent" CornerRadius="10" BorderThickness="1"
-                                        BorderBrush="{DynamicResource TextFillColorSecondaryBrush}" />
-                                <Border x:Name="SwitchThumb" Width="12" Height="12" CornerRadius="7"
-                                        HorizontalAlignment="Center" VerticalAlignment="Center"
-                                        Background="{DynamicResource TextFillColorSecondaryBrush}">
-                                    <Border.RenderTransform>
-                                        <TranslateTransform X="-9" />
-                                    </Border.RenderTransform>
-                                </Border>
-                            </Grid>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
-                            </Trigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsMouseOver" Value="True" />
-                                    <Condition Property="IsEnabled" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchThumb" Property="Width" Value="14" />
-                                <Setter TargetName="SwitchThumb" Property="Height" Value="14" />
-                            </MultiTrigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsChecked" Value="False" />
-                                    <Condition Property="IsMouseOver" Value="True" />
-                                    <Condition Property="IsEnabled" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-                            </MultiTrigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsChecked" Value="True" />
-                                    <Condition Property="IsMouseOver" Value="True" />
-                                    <Condition Property="IsEnabled" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}" />
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource AccentFillColorSecondaryBrush}" />
-                            </MultiTrigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="SwitchThumb" Property="Width" Value="17" />
-                                <Setter TargetName="SwitchThumb" Property="Height" Value="14" />
-                            </Trigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsChecked" Value="False" />
-                                    <Condition Property="IsPressed" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
-                            </MultiTrigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsChecked" Value="True" />
-                                    <Condition Property="IsPressed" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource AccentFillColorTertiaryBrush}" />
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource AccentFillColorTertiaryBrush}" />
-                            </MultiTrigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource TextFillColorDisabledBrush}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource TextFillColorDisabledBrush}" />
-                            </Trigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsChecked" Value="True" />
-                                    <Condition Property="IsEnabled" Value="False" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource TextFillColorDisabledBrush}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
-                            </MultiTrigger>
-                            <Trigger Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True">
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" />
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" />
-                            </Trigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True" />
-                                    <Condition Property="IsChecked" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
-                            </MultiTrigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True" />
-                                    <Condition Property="IsEnabled" Value="False" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
-                            </MultiTrigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="controls:ToggleSwitchVisualStateManager.HighContrast" Value="True" />
-                                    <Condition Property="IsEnabled" Value="False" />
-                                    <Condition Property="IsChecked" Value="True" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
-                                <Setter TargetName="SwitchThumb" Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" />
-                            </MultiTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="SettingTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13.5" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style x:Key="SettingDescription" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Margin" Value="0,2,0,0" />
-        </Style>
-        <Style x:Key="SettingGlyph" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
-            <Setter Property="FontSize" Value="18" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="HorizontalAlignment" Value="Left" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style x:Key="NavGlyph" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
-            <Setter Property="FontSize" Value="15" />
-            <Setter Property="Width" Value="24" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Margin" Value="2,0,8,0" />
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Controls/ToggleSwitch/ToggleSwitch.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="CategoryItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="Height" Value="38" />
+                <Setter Property="Margin" Value="0,1" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="10,0,12,0">
+                                <Grid>
+                                    <Border x:Name="Indicator" Width="3" Height="16" CornerRadius="1.5"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-10,0,0,0"
+                                            Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
+                                    <ContentPresenter VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                    <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </Trigger>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsSelected" Value="True" />
+                                        <Condition Property="IsMouseOver" Value="True" />
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                                </MultiTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="PageHeader" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="22" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Margin" Value="2,0,0,18" />
+            </Style>
+            <Style x:Key="SectionTitle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Margin" Value="2,0,0,8" />
+            </Style>
+            <Style x:Key="SettingsCard" TargetType="Border">
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="16,14" />
+                <Setter Property="Margin" Value="0,0,0,4" />
+                <Setter Property="Background" Value="{DynamicResource LayerFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            </Style>
+            <Style x:Key="SettingTitle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="SettingDescription" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Margin" Value="0,2,0,0" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="SettingGlyph" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+                <Setter Property="FontSize" Value="18" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="NavGlyph" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+                <Setter Property="FontSize" Value="15" />
+                <Setter Property="Width" Value="24" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Margin" Value="2,0,8,0" />
+            </Style>
+        </ResourceDictionary>
     </Window.Resources>
     <Grid>
         <Grid.RowDefinitions>
@@ -304,7 +167,7 @@
                                     <TextBlock Text="Make Hand tool select text &amp; image" Style="{StaticResource SettingTitle}" />
                                     <TextBlock Text="Allow the Hand tool to select text and images" Style="{StaticResource SettingDescription}" />
                                 </StackPanel>
-                                <ToggleButton x:Name="HandToolSelectTextToggle" Grid.Column="2" Style="{StaticResource SettingsToggleSwitch}"
+                                <ToggleButton x:Name="HandToolSelectTextToggle" Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}"
                                               AutomationProperties.Name="Make Hand tool select text and image"
                                               Checked="OnHandToolSelectTextChanged" Unchecked="OnHandToolSelectTextChanged" />
                             </Grid>
@@ -388,7 +251,7 @@
                                     <TextBlock Text="Show cover page in two-page view" Style="{StaticResource SettingTitle}" />
                                     <TextBlock Text="Display the first page by itself when viewing two pages side by side" Style="{StaticResource SettingDescription}" />
                                 </StackPanel>
-                                <ToggleButton x:Name="CoverPageToggle" Grid.Column="2" Style="{StaticResource SettingsToggleSwitch}"
+                                <ToggleButton x:Name="CoverPageToggle" Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}"
                                               AutomationProperties.Name="Show cover page in two-page view"
                                               Checked="OnCoverPageChanged" Unchecked="OnCoverPageChanged" />
                             </Grid>
@@ -405,7 +268,7 @@
                                     <TextBlock Text="Continuous scrolling" Style="{StaticResource SettingTitle}" />
                                     <TextBlock Text="Scroll smoothly across page boundaries instead of flipping one page at a time" Style="{StaticResource SettingDescription}" />
                                 </StackPanel>
-                                <ToggleButton x:Name="ContinuousToggle" Grid.Column="2" Style="{StaticResource SettingsToggleSwitch}"
+                                <ToggleButton x:Name="ContinuousToggle" Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}"
                                               AutomationProperties.Name="Continuous scrolling"
                                               Checked="OnContinuousChanged" Unchecked="OnContinuousChanged" />
                             </Grid>
