@@ -177,7 +177,7 @@
                         </ControlTemplate>
                     </ListBox.Template>
                     <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem">
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                             <Setter Property="Padding" Value="0" />
                             <Setter Property="Margin" Value="0,2" />
                             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -393,6 +393,7 @@
                     Visibility="Collapsed">
                 <Grid>
                     <TextBox x:Name="TemporaryAddressBox"
+                             AutomationProperties.Name="Web address"
                              FontSize="14"
                              VerticalContentAlignment="Center"
                              TextChanged="TemporaryAddressBox_TextChanged"
@@ -507,8 +508,12 @@
                         <Ellipse.Style>
                             <Style TargetType="Ellipse">
                                 <Style.Triggers>
-                                    <Trigger Property="IsVisible" Value="True">
-                                        <Trigger.EnterActions>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True" />
+                                            <Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation), Mode=OneWay}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <MultiDataTrigger.EnterActions>
                                             <BeginStoryboard x:Name="SpinStoryboard">
                                                 <Storyboard>
                                                     <DoubleAnimation
@@ -519,11 +524,11 @@
                                                         RepeatBehavior="Forever" />
                                                 </Storyboard>
                                             </BeginStoryboard>
-                                        </Trigger.EnterActions>
-                                        <Trigger.ExitActions>
+                                        </MultiDataTrigger.EnterActions>
+                                        <MultiDataTrigger.ExitActions>
                                             <StopStoryboard BeginStoryboardName="SpinStoryboard" />
-                                        </Trigger.ExitActions>
-                                    </Trigger>
+                                        </MultiDataTrigger.ExitActions>
+                                    </MultiDataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Ellipse.Style>

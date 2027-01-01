@@ -10,22 +10,25 @@
         MinHeight="540"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
+        UseLayoutRounding="True"
         FontFamily="Segoe UI Variable Text, Segoe UI">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
-        <Style x:Key="SettingsNavButton" TargetType="Button">
+        <Style x:Key="SettingsNavButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FontSize" Value="13" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="ButtonBackground"
                                 Background="{TemplateBinding Background}"
-                                Margin="8,0"
                                 CornerRadius="4"
                                 Height="36">
                             <Grid>
@@ -270,7 +273,7 @@
         </Grid.ColumnDefinitions>
 
         <Border Grid.Column="0"
-                Padding="0,18">
+                Padding="8,18">
             <DockPanel LastChildFill="True">
                 <StackPanel Margin="0,10,0,0">
                     <Button x:Name="SitesNavButton"
@@ -377,8 +380,10 @@
                             <TextBlock Grid.Row="1" Text="Name" Style="{StaticResource FieldLabel}" />
                             <TextBlock Grid.Row="1" Grid.Column="2" Text="URL" Style="{StaticResource FieldLabel}" />
                             <TextBox x:Name="NameBox"
+                                     AutomationProperties.Name="Name"
                                      Grid.Row="2" />
                             <TextBox x:Name="UrlBox"
+                                     AutomationProperties.Name="URL"
                                      Grid.Row="2"
                                      Grid.Column="2"
                                      Text="https://" />
@@ -442,7 +447,7 @@
                                      HorizontalContentAlignment="Stretch"
                                      Margin="-18,0,-18,-18">
                                 <ListBox.ItemContainerStyle>
-                                    <Style TargetType="ListBoxItem">
+                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                         <Setter Property="Padding" Value="0" />
                                         <Setter Property="Margin" Value="0,1" />
@@ -479,13 +484,20 @@
                                                 <Border Grid.Column="0"
                                                     Padding="0,3">
                                                     <StackPanel>
-                                                        <StackPanel Orientation="Horizontal">
+                                                        <Grid HorizontalAlignment="Left">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
                                                             <TextBlock Text="{Binding Name}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding Name}"
                                                                        FontSize="14"
                                                                        LineHeight="18"
                                                                        FontWeight="SemiBold"
                                                                        VerticalAlignment="Center" />
-                                                            <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                                <Border Grid.Column="1"
+                                                                    Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                                                                     BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                                                                     BorderThickness="1"
                                                                     CornerRadius="8"
@@ -496,7 +508,7 @@
                                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                                            FontSize="10" />
                                                             </Border>
-                                                        </StackPanel>
+                                                        </Grid>
                                                         <TextBlock Text="{Binding Url}"
                                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                                    FontSize="12"
@@ -732,21 +744,23 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel VerticalAlignment="Center">
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="App theme" Style="{StaticResource CardTitle}" />
-                                    <TextBlock Text="Use the Windows setting, or keep Nexus in light or dark mode."
+                                    <TextBlock Text="Select which app theme to display"
                                                Style="{StaticResource CardCaption}"
                                                Margin="0,4,0,0" />
                                 </StackPanel>
 
                                 <ComboBox x:Name="ThemeModeBox"
                                           Grid.Column="1"
+                                          Width="168"
                                           VerticalAlignment="Center"
+                                          AutomationProperties.Name="App theme"
                                           SelectionChanged="ThemeModeBox_SelectionChanged">
-                                    <ComboBoxItem Content="Use Windows setting" />
+                                    <ComboBoxItem Content="Use system setting" />
                                     <ComboBoxItem Content="Light" />
                                     <ComboBoxItem Content="Dark" />
                                 </ComboBox>

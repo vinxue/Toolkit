@@ -6,7 +6,8 @@
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
-        ShowInTaskbar="False">
+        ShowInTaskbar="False"
+        UseLayoutRounding="True">
     <DockPanel Background="{DynamicResource ContentDialogBackground}">
         <Grid DockPanel.Dock="Bottom" Margin="24">
             <Grid.ColumnDefinitions>

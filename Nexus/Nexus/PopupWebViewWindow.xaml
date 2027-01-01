@@ -64,6 +64,7 @@
                 Visibility="Collapsed">
             <Grid>
                 <TextBox x:Name="PopupAddressBox"
+                         AutomationProperties.Name="Web address"
                          FontSize="14"
                          VerticalContentAlignment="Center"
                          TextChanged="PopupAddressBox_TextChanged"
